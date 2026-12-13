@@ -1,0 +1,1551 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import {
+  AccountApprovalStatus,
+  AccountRole,
+  AdminUserRecord,
+  AvatarPresetId,
+  CloudAuthUser,
+  DailyStats,
+  LeaderboardEntry,
+  LearningModeType,
+  LevelProgressRecord,
+  MabarChallengeEntry,
+  MabarChallengeRoom,
+  MutasyabihatChallenge,
+  SrsIntervalDays,
+  SrsMurajaahItem,
+  SusunDifficulty,
+  UserProfile,
+} from '../types';
+import { MUTASYABIHAT_BANK } from '../data/mutasyabihatBank';
+import { buildAyahAudioUrl } from '../data/surahCatalog';
+
+/**
+ * HafidzQu Supabase 2-Way Sync, Auth, Liga Safir & Mabar Room Service
+ * -------------------------------------------------------------------
+ * - Initializes from Vite env vars OR runtime /api/supabase-config (public URL + anon key).
+ * - Works offline/guest seamlessly via localStorage when signed out.
+ * - When signed in via Supabase Auth, syncs profiles (including avatar preset/photo),
+ *   level_progress (with per-ayah arrays), srs_murajaah, leaderboard_entries, and
+ *   multiplayer mabar_challenges + mabar_entries.
+ */
+
+const BUILD_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+const BUILD_SUPABASE_ANON_KEY =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+
+let clientInstance: SupabaseClient | null =
+  BUILD_SUPABASE_URL && BUILD_SUPABASE_ANON_KEY
+    ? createClient(BUILD_SUPABASE_URL, BUILD_SUPABASE_ANON_KEY)
+    : null;
+
+let initPromise: Promise<SupabaseClient | null> | null = null;
+
+export function getSupabaseClient(): SupabaseClient | null {
+  return clientInstance;
+}
+
+export function isSupabaseReady(): boolean {
+  return clientInstance !== null;
+}
+
+export async function initSupabaseClient(): Promise<SupabaseClient | null> {
+  if (clientInstance) return clientInstance;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const res = await fetch('/api/supabase-config', { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        configured?: boolean;
+        url?: string;
+        anonKey?: string;
+      };
+      if (data.configured && data.url && data.anonKey) {
+        clientInstance = createClient(data.url, data.anonKey);
+        return clientInstance;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })();
+
+  return initPromise;
+}
+
+const STORAGE_KEYS = {
+  profile: 'hafidzqu_profile_v1',
+  progress: 'hafidzqu_level_progress_v1',
+  srs: 'hafidzqu_srs_murajaah_v1',
+  mutasyabihatSolved: 'hafidzqu_mutasyabihat_solved_v1',
+};
+
+const SRS_LADDER: SrsIntervalDays[] = [1, 3, 7, 14];
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const VALID_AVATAR_PRESETS = new Set<AvatarPresetId>([
+  'ikhwan_peci',
+  'akhwat_mint',
+  'ikhwan_songkok',
+  'akhwat_peach',
+]);
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value
+  );
+}
+
+function sanitizeAvatarPreset(value: unknown): AvatarPresetId {
+  if (typeof value === 'string' && VALID_AVATAR_PRESETS.has(value as AvatarPresetId)) {
+    return value as AvatarPresetId;
+  }
+  return 'ikhwan_peci';
+}
+
+function sanitizeAvatarPhoto(value: unknown): string | null {
+  if (
+    typeof value === 'string' &&
+    value.length <= 220_000 &&
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value)
+  ) {
+    return value;
+  }
+  return null;
+}
+
+export function getTodayDateString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function createDefaultProfile(): UserProfile {
+  const today = getTodayDateString();
+  return {
+    id: `guest_${Math.random().toString(36).slice(2, 10)}`,
+    displayName: 'Aisyah',
+    ageMode: 'dewasa',
+    colorScheme: 'light',
+    qari: 'ar.husary',
+    arabicFontFamily: 'amiri',
+    arabicFontSize: 32,
+    botAvatar: {
+      color: 'langit',
+      accessory: 'kopyah',
+    },
+    avatarPresetId: 'ikhwan_peci',
+    avatarPhotoUrl: null,
+    onboardingCompleted: true,
+    allJuzUnlocked: false,
+    soundEnabled: true,
+    streakDays: 1,
+    lastActiveDate: today,
+    xp: 0,
+    stars: 0,
+    wordsMastered: 0,
+    totalAttempts: 0,
+    correctAttempts: 0,
+    dailyStats: {
+      date: today,
+      sessionsCompleted: 0,
+      wordsMastered: 0,
+      mutasyabihatSolved: 0,
+    },
+  };
+}
+
+export function getNormalizedDailyStats(profile: UserProfile): DailyStats {
+  const today = getTodayDateString();
+  if (profile.dailyStats && profile.dailyStats.date === today) {
+    return {
+      date: today,
+      sessionsCompleted: Math.max(0, Number(profile.dailyStats.sessionsCompleted) || 0),
+      wordsMastered: Math.max(0, Number(profile.dailyStats.wordsMastered) || 0),
+      mutasyabihatSolved: Math.max(0, Number(profile.dailyStats.mutasyabihatSolved) || 0),
+    };
+  }
+  return {
+    date: today,
+    sessionsCompleted: 0,
+    wordsMastered: 0,
+    mutasyabihatSolved: 0,
+  };
+}
+
+export function computeNextStreak(profile: UserProfile): {
+  streakDays: number;
+  lastActiveDate: string;
+} {
+  const today = getTodayDateString();
+  if (!profile.lastActiveDate) {
+    return { streakDays: 1, lastActiveDate: today };
+  }
+  if (profile.lastActiveDate === today) {
+    return { streakDays: Math.max(1, profile.streakDays), lastActiveDate: today };
+  }
+  const prev = new Date(`${profile.lastActiveDate}T00:00:00`);
+  const curr = new Date(`${today}T00:00:00`);
+  const diffDays = Math.round((curr.getTime() - prev.getTime()) / ONE_DAY_MS);
+  if (diffDays === 1) {
+    return { streakDays: profile.streakDays + 1, lastActiveDate: today };
+  }
+  return { streakDays: 1, lastActiveDate: today };
+}
+
+export function loadProfileLocal(): UserProfile {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.profile);
+    if (!raw) return createDefaultProfile();
+    return { ...createDefaultProfile(), ...JSON.parse(raw) };
+  } catch {
+    return createDefaultProfile();
+  }
+}
+
+export async function saveProfile(
+  profile: UserProfile,
+  solvedMutasyabihat?: string[],
+  allowCloudWrite = false
+): Promise<void> {
+  try {
+    localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
+  } catch {
+    // Ignore localStorage quota
+  }
+
+  const sb = getSupabaseClient();
+  if (!allowCloudWrite || !sb || !isUuid(profile.id)) return;
+
+  try {
+    const safeName = (profile.displayName || 'Hafidz').trim().slice(0, 40) || 'Hafidz';
+    const safePreset = sanitizeAvatarPreset(profile.avatarPresetId);
+    const safePhoto = sanitizeAvatarPhoto(profile.avatarPhotoUrl);
+    const nowIso = new Date().toISOString();
+
+    const profilePayload: Record<string, unknown> = {
+      id: profile.id,
+      display_name: safeName,
+      avatar_preset_id: safePreset,
+      avatar_photo_url: safePhoto,
+      age_mode: profile.ageMode,
+      qari: profile.qari,
+      arabic_font_family: profile.arabicFontFamily,
+      arabic_font_size: profile.arabicFontSize,
+      all_juz_unlocked: profile.allJuzUnlocked,
+      sound_enabled: profile.soundEnabled,
+      streak_days: profile.streakDays,
+      last_active_date: profile.lastActiveDate,
+      xp: profile.xp,
+      stars: profile.stars,
+      words_mastered: profile.wordsMastered,
+      total_attempts: profile.totalAttempts,
+      correct_attempts: profile.correctAttempts,
+      daily_stats: getNormalizedDailyStats(profile),
+      updated_at: nowIso,
+    };
+
+    if (Array.isArray(solvedMutasyabihat)) {
+      profilePayload.solved_mutasyabihat = solvedMutasyabihat;
+    }
+
+    await Promise.all([
+      sb.from('profiles').upsert(profilePayload),
+      sb.from('leaderboard_entries').upsert({
+        user_id: profile.id,
+        display_name: safeName,
+        avatar_preset_id: safePreset,
+        avatar_photo_url: safePhoto,
+        xp: profile.xp,
+        streak_days: profile.streakDays,
+        words_mastered: profile.wordsMastered,
+        updated_at: nowIso,
+      }),
+    ]);
+  } catch {
+    // Fail silently; local state remains authoritative when offline
+  }
+}
+
+export function normalizeLevelProgressRecords(raw: unknown): LevelProgressRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const validModes = new Set(['susun_ayat', 'sambung_ayat', 'tadabbur']);
+  const results: LevelProgressRecord[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<LevelProgressRecord>;
+    const surahNumber = Number(rec.surahNumber);
+    if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) continue;
+    const mode = typeof rec.mode === 'string' && validModes.has(rec.mode) ? rec.mode : 'susun_ayat';
+    const rawDiff = Number(rec.difficulty);
+    const difficulty = rawDiff === 1 || rawDiff === 2 || rawDiff === 3 ? rawDiff : 1;
+    const total = Math.max(1, Number(rec.totalAyahs) || 1);
+    const uniqueAyahs = Array.isArray(rec.completedAyahNumbers)
+      ? Array.from(
+          new Set(
+            rec.completedAyahNumbers.filter(
+              (n) => Number.isInteger(n) && n >= 1 && n <= total
+            )
+          )
+        ).sort((a, b) => a - b)
+      : Array.from(
+          { length: Math.min(total, Math.max(0, Number(rec.completedAyahs) || 0)) },
+          (_, idx) => idx + 1
+        );
+
+    results.push({
+      surahNumber,
+      mode: mode as LearningModeType,
+      difficulty: difficulty as SusunDifficulty,
+      completedAyahNumbers: uniqueAyahs,
+      completedAyahs: uniqueAyahs.length,
+      completed: uniqueAyahs.length >= total,
+      bestAccuracy: Math.min(100, Math.max(0, Number(rec.bestAccuracy) || 0)),
+      starsEarned: Math.min(3, Math.max(0, Number(rec.starsEarned) || 0)),
+      totalAyahs: total,
+      updatedAt:
+        typeof rec.updatedAt === 'string' && rec.updatedAt
+          ? rec.updatedAt
+          : new Date().toISOString(),
+    });
+  }
+
+  return results;
+}
+
+export function loadLevelProgressLocal(): LevelProgressRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.progress);
+    if (!raw) return [];
+    return normalizeLevelProgressRecords(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLevelProgressLocal(records: LevelProgressRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.progress, JSON.stringify(records));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export async function upsertLevelProgress(
+  userId: string,
+  records: LevelProgressRecord[],
+  updatedRecord: LevelProgressRecord,
+  allowCloudWrite = false
+): Promise<void> {
+  saveLevelProgressLocal(records);
+
+  const sb = getSupabaseClient();
+  if (!allowCloudWrite || !sb || !isUuid(userId)) return;
+
+  try {
+    await sb.from('level_progress').upsert({
+      user_id: userId,
+      surah_number: updatedRecord.surahNumber,
+      mode: updatedRecord.mode,
+      difficulty: updatedRecord.difficulty,
+      completed: updatedRecord.completed,
+      best_accuracy: updatedRecord.bestAccuracy,
+      stars_earned: updatedRecord.starsEarned,
+      completed_ayahs: updatedRecord.completedAyahs,
+      completed_ayah_numbers: updatedRecord.completedAyahNumbers || [],
+      total_ayahs: updatedRecord.totalAyahs,
+      updated_at: updatedRecord.updatedAt,
+    });
+  } catch {
+    // Local fallback already persisted
+  }
+}
+
+export function loadSrsQueueLocal(): SrsMurajaahItem[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.srs);
+    return raw ? (JSON.parse(raw) as SrsMurajaahItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSrsQueue(
+  userId: string,
+  queue: SrsMurajaahItem[],
+  changedItem?: SrsMurajaahItem,
+  removedItemId?: string,
+  allowCloudWrite = false
+): Promise<void> {
+  try {
+    localStorage.setItem(STORAGE_KEYS.srs, JSON.stringify(queue));
+  } catch {
+    // Ignore storage error
+  }
+
+  const sb = getSupabaseClient();
+  if (!allowCloudWrite || !sb || !isUuid(userId)) return;
+
+  try {
+    if (removedItemId) {
+      await sb
+        .from('srs_murajaah')
+        .delete()
+        .eq('user_id', userId)
+        .eq('item_id', removedItemId);
+    } else if (changedItem) {
+      await sb.from('srs_murajaah').upsert({
+        user_id: userId,
+        item_id: changedItem.id,
+        surah_number: changedItem.surahNumber,
+        surah_name_latin: changedItem.surahNameLatin,
+        ayah_number: changedItem.ayahNumber,
+        arabic: changedItem.arabic,
+        translation_id: changedItem.translationId,
+        audio_url: changedItem.audioUrl,
+        interval_days: changedItem.intervalDays,
+        next_review_at: new Date(changedItem.nextReviewAt).toISOString(),
+        mistake_count: changedItem.mistakeCount,
+        consecutive_correct: changedItem.consecutiveCorrect,
+        last_reviewed_at: new Date(changedItem.lastReviewedAt).toISOString(),
+      });
+    }
+  } catch {
+    // Local cache remains synced
+  }
+}
+
+export function recordSrsMistake(
+  currentQueue: SrsMurajaahItem[],
+  payload: {
+    surahNumber: number;
+    surahNameLatin: string;
+    ayahNumber: number;
+    arabic: string;
+    translationId: string;
+    audioUrl: string;
+  }
+): { nextQueue: SrsMurajaahItem[]; changedItem: SrsMurajaahItem } {
+  const id = `${payload.surahNumber}:${payload.ayahNumber}`;
+  const now = Date.now();
+  const existing = currentQueue.find((item) => item.id === id);
+
+  const updatedItem: SrsMurajaahItem = existing
+    ? {
+        ...existing,
+        arabic: payload.arabic,
+        translationId: payload.translationId,
+        audioUrl: payload.audioUrl,
+        intervalDays: 1,
+        nextReviewAt: now,
+        mistakeCount: existing.mistakeCount + 1,
+        consecutiveCorrect: 0,
+        lastReviewedAt: now,
+      }
+    : {
+        id,
+        surahNumber: payload.surahNumber,
+        surahNameLatin: payload.surahNameLatin,
+        ayahNumber: payload.ayahNumber,
+        arabic: payload.arabic,
+        translationId: payload.translationId,
+        audioUrl: payload.audioUrl,
+        intervalDays: 1,
+        nextReviewAt: now,
+        mistakeCount: 1,
+        consecutiveCorrect: 0,
+        lastReviewedAt: now,
+      };
+
+  const nextQueue = existing
+    ? currentQueue.map((item) => (item.id === id ? updatedItem : item))
+    : [updatedItem, ...currentQueue];
+
+  return { nextQueue, changedItem: updatedItem };
+}
+
+export function advanceSrsItem(
+  currentQueue: SrsMurajaahItem[],
+  itemId: string,
+  hadMistake: boolean
+): { nextQueue: SrsMurajaahItem[]; changedItem?: SrsMurajaahItem } {
+  const now = Date.now();
+  let changedItem: SrsMurajaahItem | undefined;
+
+  const nextQueue = currentQueue.map((item) => {
+    if (item.id !== itemId) return item;
+
+    if (hadMistake) {
+      changedItem = {
+        ...item,
+        intervalDays: 1,
+        nextReviewAt: now + ONE_DAY_MS,
+        mistakeCount: item.mistakeCount + 1,
+        consecutiveCorrect: 0,
+        lastReviewedAt: now,
+      };
+      return changedItem;
+    }
+
+    const currentIdx = SRS_LADDER.indexOf(item.intervalDays);
+    const nextInterval =
+      item.consecutiveCorrect === 0
+        ? SRS_LADDER[0]
+        : SRS_LADDER[Math.min(SRS_LADDER.length - 1, currentIdx + 1)];
+
+    changedItem = {
+      ...item,
+      intervalDays: nextInterval,
+      nextReviewAt: now + nextInterval * ONE_DAY_MS,
+      consecutiveCorrect: item.consecutiveCorrect + 1,
+      lastReviewedAt: now,
+    };
+    return changedItem;
+  });
+
+  return { nextQueue, changedItem };
+}
+
+export function loadSolvedMutasyabihatLocal(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.mutasyabihatSolved);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSolvedMutasyabihatLocal(ids: string[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.mutasyabihatSolved, JSON.stringify(ids));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export async function fetchMutasyabihatBank(): Promise<MutasyabihatChallenge[]> {
+  return MUTASYABIHAT_BANK;
+}
+
+// =========================================================================
+// SUPABASE AUTH HELPERS
+// =========================================================================
+
+export async function getCurrentAuthUser(): Promise<CloudAuthUser | null> {
+  const sb = await initSupabaseClient();
+  if (!sb) return null;
+  try {
+    const { data } = await sb.auth.getUser();
+    if (!data.user) return null;
+    return {
+      id: data.user.id,
+      email: data.user.email || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeAuthUser(
+  callback: (user: CloudAuthUser | null) => void
+): () => void {
+  const sb = getSupabaseClient();
+  if (!sb) return () => {};
+  const { data } = sb.auth.onAuthStateChange((_event, session) => {
+    const nextUser = session?.user
+      ? { id: session.user.id, email: session.user.email || '' }
+      : null;
+    // Defer outside Supabase Auth lock callback to avoid query contention/deadlock
+    window.setTimeout(() => {
+      callback(nextUser);
+    }, 0);
+  });
+  return () => {
+    data.subscription.unsubscribe();
+  };
+}
+
+const USERNAME_EMAIL_DOMAIN = '@hafidzqu.app';
+
+export function normalizeAuthIdentifier(rawInput: string): {
+  email: string | null;
+  error?: string;
+} {
+  const cleaned = rawInput.trim().toLowerCase();
+  if (!cleaned) {
+    return { email: null, error: 'Username atau email wajib diisi.' };
+  }
+
+  if (cleaned.includes('@')) {
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailPattern.test(cleaned)) {
+      return { email: null, error: 'Format alamat email belum valid.' };
+    }
+    return { email: cleaned };
+  }
+
+  // Username mode (e.g. "ridwan" -> "ridwan@hafidzqu.app")
+  if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(cleaned)) {
+    return {
+      email: null,
+      error:
+        'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+    };
+  }
+
+  return { email: `${cleaned}${USERNAME_EMAIL_DOMAIN}` };
+}
+
+export function formatAccountLabel(email?: string | null): string {
+  const raw = (email || '').trim().toLowerCase();
+  if (!raw) return '—';
+  if (raw.endsWith(USERNAME_EMAIL_DOMAIN)) {
+    return raw.slice(0, -USERNAME_EMAIL_DOMAIN.length);
+  }
+  return raw;
+}
+
+export async function signInWithEmail(
+  identifier: string,
+  password: string
+): Promise<{ ok: boolean; user?: CloudAuthUser; error?: string }> {
+  const sb = await initSupabaseClient();
+  if (!sb) {
+    return {
+      ok: false,
+      error: 'Koneksi Supabase belum tersedia. Periksa kunci proyek Anda.',
+    };
+  }
+  const normalized = normalizeAuthIdentifier(identifier);
+  if (!normalized.email) {
+    return { ok: false, error: normalized.error || 'Username atau email wajib diisi.' };
+  }
+  if (!password) {
+    return { ok: false, error: 'Kata sandi wajib diisi.' };
+  }
+
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: normalized.email,
+    password,
+  });
+
+  if (error || !data.user) {
+    const msg = error?.message || '';
+    if (msg.toLowerCase().includes('invalid login')) {
+      return { ok: false, error: 'Username/email atau kata sandi belum cocok.' };
+    }
+    if (msg.toLowerCase().includes('email not confirmed')) {
+      return {
+        ok: false,
+        error:
+          'Akun belum dikonfirmasi. Nonaktifkan Confirm Email di Supabase Auth atau konfirmasi email Anda.',
+      };
+    }
+    return { ok: false, error: msg || 'Gagal masuk ke akun Supabase.' };
+  }
+
+  return {
+    ok: true,
+    user: { id: data.user.id, email: data.user.email || normalized.email },
+  };
+}
+
+export async function signUpWithEmail(
+  identifier: string,
+  password: string,
+  displayName: string
+): Promise<{
+  ok: boolean;
+  user?: CloudAuthUser;
+  needsEmailConfirm?: boolean;
+  error?: string;
+}> {
+  const sb = await initSupabaseClient();
+  if (!sb) {
+    return {
+      ok: false,
+      error: 'Koneksi Supabase belum tersedia. Periksa kunci proyek Anda.',
+    };
+  }
+  const normalized = normalizeAuthIdentifier(identifier);
+  if (!normalized.email) {
+    return { ok: false, error: normalized.error || 'Masukkan username atau email yang valid.' };
+  }
+  if (password.length < 6) {
+    return { ok: false, error: 'Kata sandi minimal 6 karakter.' };
+  }
+
+  const fallbackName = formatAccountLabel(normalized.email);
+  const { data, error } = await sb.auth.signUp({
+    email: normalized.email,
+    password,
+    options: {
+      data: { display_name: displayName.trim().slice(0, 40) || fallbackName || 'Hafidz' },
+    },
+  });
+
+  if (error) {
+    const msg = error.message || '';
+    if (msg.toLowerCase().includes('already registered')) {
+      return { ok: false, error: 'Username atau email ini sudah terdaftar. Silakan masuk saja.' };
+    }
+    return { ok: false, error: msg || 'Gagal mendaftar akun baru.' };
+  }
+
+  if (data.user && !data.session) {
+    return {
+      ok: true,
+      needsEmailConfirm: true,
+    };
+  }
+
+  if (data.user) {
+    return {
+      ok: true,
+      user: { id: data.user.id, email: data.user.email || normalized.email },
+    };
+  }
+
+  return { ok: false, error: 'Pendaftaran belum lengkap. Silakan coba lagi.' };
+}
+
+export async function signOutSupabase(): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) return;
+  try {
+    await sb.auth.signOut();
+  } catch {
+    // Ignore sign-out errors
+  }
+}
+
+// =========================================================================
+// 2-WAY CLOUD SYNC (PULL + INTELLIGENT MERGE + PUSH)
+// =========================================================================
+
+export interface CloudSyncResult {
+  synced: boolean;
+  schemaMissing?: boolean;
+  syncError?: string;
+  approvalStatus: AccountApprovalStatus;
+  role: AccountRole;
+  profile: UserProfile;
+  progressRecords: LevelProgressRecord[];
+  srsQueue: SrsMurajaahItem[];
+  solvedMutasyabihat: string[];
+}
+
+const inFlightSyncByUser = new Map<string, Promise<CloudSyncResult>>();
+
+function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = error.code || '';
+  const msg = (error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === '42703' ||
+    code === 'PGRST205' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function syncTwoWayWithCloud(
+  userId: string,
+  userEmail: string,
+  localState: {
+    profile: UserProfile;
+    progressRecords: LevelProgressRecord[];
+    srsQueue: SrsMurajaahItem[];
+    solvedMutasyabihat: string[];
+  }
+): Promise<CloudSyncResult> {
+  const existing = inFlightSyncByUser.get(userId);
+  if (existing) return existing;
+
+  const task = runSyncTwoWayWithCloudInternal(userId, userEmail, localState).finally(() => {
+    inFlightSyncByUser.delete(userId);
+  });
+  inFlightSyncByUser.set(userId, task);
+  return task;
+}
+
+async function runSyncTwoWayWithCloudInternal(
+  userId: string,
+  userEmail: string,
+  localState: {
+    profile: UserProfile;
+    progressRecords: LevelProgressRecord[];
+    srsQueue: SrsMurajaahItem[];
+    solvedMutasyabihat: string[];
+  }
+): Promise<CloudSyncResult> {
+  const sb = await initSupabaseClient();
+  const baseProfile: UserProfile = { ...localState.profile, id: userId };
+
+  if (!sb || !isUuid(userId)) {
+    return {
+      synced: false,
+      approvalStatus: 'guest',
+      role: 'member',
+      profile: localState.profile,
+      progressRecords: localState.progressRecords,
+      srsQueue: localState.srsQueue,
+      solvedMutasyabihat: localState.solvedMutasyabihat,
+    };
+  }
+
+  try {
+    let profileRes = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+
+    if (isMissingTableError(profileRes.error)) {
+      return {
+        synced: false,
+        schemaMissing: true,
+        approvalStatus: 'pending',
+        role: 'member',
+        profile: localState.profile,
+        progressRecords: localState.progressRecords,
+        srsQueue: localState.srsQueue,
+        solvedMutasyabihat: localState.solvedMutasyabihat,
+      };
+    }
+
+    if (profileRes.error) {
+      return {
+        synced: false,
+        syncError: profileRes.error.message,
+        approvalStatus: 'pending',
+        role: 'member',
+        profile: localState.profile,
+        progressRecords: localState.progressRecords,
+        srsQueue: localState.srsQueue,
+        solvedMutasyabihat: localState.solvedMutasyabihat,
+      };
+    }
+
+    // First-time registration: safely ensure profile row exists without duplicate-key race
+    if (!profileRes.data) {
+      const safeName = (localState.profile.displayName || 'Hafidz').trim().slice(0, 40) || 'Hafidz';
+      const upsertRes = await sb
+        .from('profiles')
+        .upsert(
+          {
+            id: userId,
+            email: userEmail.trim().toLowerCase(),
+            display_name: safeName,
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+
+      if (isMissingTableError(upsertRes.error)) {
+        return {
+          synced: false,
+          schemaMissing: true,
+          approvalStatus: 'pending',
+          role: 'member',
+          profile: localState.profile,
+          progressRecords: localState.progressRecords,
+          srsQueue: localState.srsQueue,
+          solvedMutasyabihat: localState.solvedMutasyabihat,
+        };
+      }
+
+      profileRes = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (profileRes.error) {
+        return {
+          synced: false,
+          syncError: profileRes.error.message,
+          approvalStatus: 'pending',
+          role: 'member',
+          profile: localState.profile,
+          progressRecords: localState.progressRecords,
+          srsQueue: localState.srsQueue,
+          solvedMutasyabihat: localState.solvedMutasyabihat,
+        };
+      }
+    }
+
+    // If profile is still not admin/approved, let the DB-enforced RPC verify if this auth.uid() is an owner admin
+    let cloudProfileRow = profileRes.data as Record<string, unknown> | null;
+    if (!cloudProfileRow || cloudProfileRow.approval_status !== 'approved') {
+      try {
+        const rpcRes = await sb.rpc('ensure_owner_admin_profile');
+        if (!rpcRes.error && rpcRes.data === true) {
+          const refreshed = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+          if (!refreshed.error && refreshed.data) {
+            cloudProfileRow = refreshed.data as Record<string, unknown>;
+          }
+        }
+      } catch {
+        // RPC optional if user hasn't re-run latest SQL yet
+      }
+    }
+
+    const rawRole = cloudProfileRow?.role === 'admin' ? 'admin' : 'member';
+    const rawApproval: AccountApprovalStatus =
+      cloudProfileRow?.approval_status === 'approved'
+        ? 'approved'
+        : cloudProfileRow?.approval_status === 'rejected'
+        ? 'rejected'
+        : 'pending';
+
+    // If account is NOT approved yet, keep progress strictly local on device (no cloud DB writes)
+    if (rawApproval !== 'approved') {
+      return {
+        synced: false,
+        approvalStatus: rawApproval,
+        role: rawRole,
+        profile: localState.profile,
+        progressRecords: localState.progressRecords,
+        srsQueue: localState.srsQueue,
+        solvedMutasyabihat: localState.solvedMutasyabihat,
+      };
+    }
+
+    const [progressRes, srsRes] = await Promise.all([
+      sb.from('level_progress').select('*').eq('user_id', userId),
+      sb.from('srs_murajaah').select('*').eq('user_id', userId),
+    ]);
+
+    if (isMissingTableError(progressRes.error) || isMissingTableError(srsRes.error)) {
+      return {
+        synced: false,
+        schemaMissing: true,
+        approvalStatus: rawApproval,
+        role: rawRole,
+        profile: baseProfile,
+        progressRecords: localState.progressRecords,
+        srsQueue: localState.srsQueue,
+        solvedMutasyabihat: localState.solvedMutasyabihat,
+      };
+    }
+
+    const isSameExistingAccount = localState.profile.id === userId;
+    const defaults = createDefaultProfile();
+
+    // Merge profile (prefer richer progress so guest progress isn't lost on first login)
+    let mergedProfile: UserProfile;
+    let mergedSolved: string[] = [...localState.solvedMutasyabihat];
+
+    if (cloudProfileRow) {
+      const cloudXp = Math.max(0, Number(cloudProfileRow.xp) || 0);
+      const cloudStars = Math.max(0, Number(cloudProfileRow.stars) || 0);
+      const cloudWords = Math.max(0, Number(cloudProfileRow.words_mastered) || 0);
+      const cloudStreak = Math.max(1, Number(cloudProfileRow.streak_days) || 1);
+      const cloudSolved = Array.isArray(cloudProfileRow.solved_mutasyabihat)
+        ? (cloudProfileRow.solved_mutasyabihat as string[]).filter((s) => typeof s === 'string')
+        : [];
+      mergedSolved = Array.from(new Set([...cloudSolved, ...localState.solvedMutasyabihat]));
+
+      const localDaily = getNormalizedDailyStats(baseProfile);
+      const rawCloudDaily =
+        cloudProfileRow.daily_stats && typeof cloudProfileRow.daily_stats === 'object'
+          ? (cloudProfileRow.daily_stats as Partial<DailyStats>)
+          : undefined;
+      const cloudDaily = getNormalizedDailyStats({
+        ...defaults,
+        dailyStats: rawCloudDaily as DailyStats | undefined,
+      });
+
+      const preferCloudIdentity =
+        !isSameExistingAccount ||
+        (typeof cloudProfileRow.display_name === 'string' &&
+          cloudProfileRow.display_name.trim().length > 0 &&
+          baseProfile.displayName === 'Aisyah');
+
+      mergedProfile = {
+        ...defaults,
+        ...baseProfile,
+        id: userId,
+        displayName: preferCloudIdentity
+          ? String(cloudProfileRow.display_name || baseProfile.displayName)
+          : baseProfile.displayName,
+        avatarPresetId: sanitizeAvatarPreset(
+          cloudProfileRow.avatar_preset_id ?? baseProfile.avatarPresetId
+        ),
+        avatarPhotoUrl:
+          sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url) ??
+          sanitizeAvatarPhoto(baseProfile.avatarPhotoUrl),
+        ageMode:
+          cloudProfileRow.age_mode === 'anak' ||
+          cloudProfileRow.age_mode === 'remaja' ||
+          cloudProfileRow.age_mode === 'dewasa'
+            ? cloudProfileRow.age_mode
+            : baseProfile.ageMode,
+        qari:
+          cloudProfileRow.qari === 'ar.husary' || cloudProfileRow.qari === 'ar.alafasy'
+            ? cloudProfileRow.qari
+            : baseProfile.qari,
+        arabicFontFamily:
+          cloudProfileRow.arabic_font_family === 'amiri' ||
+          cloudProfileRow.arabic_font_family === 'scheherazade'
+            ? cloudProfileRow.arabic_font_family
+            : baseProfile.arabicFontFamily,
+        arabicFontSize: Math.min(
+          44,
+          Math.max(24, Number(cloudProfileRow.arabic_font_size) || baseProfile.arabicFontSize)
+        ),
+        allJuzUnlocked: Boolean(cloudProfileRow.all_juz_unlocked || baseProfile.allJuzUnlocked),
+        soundEnabled:
+          typeof cloudProfileRow.sound_enabled === 'boolean'
+            ? cloudProfileRow.sound_enabled
+            : baseProfile.soundEnabled,
+        streakDays: Math.max(cloudStreak, baseProfile.streakDays),
+        lastActiveDate:
+          String(cloudProfileRow.last_active_date || '') > (baseProfile.lastActiveDate || '')
+            ? String(cloudProfileRow.last_active_date)
+            : baseProfile.lastActiveDate,
+        xp: Math.max(cloudXp, baseProfile.xp),
+        stars: Math.max(cloudStars, baseProfile.stars),
+        wordsMastered: Math.max(cloudWords, baseProfile.wordsMastered),
+        totalAttempts: Math.max(
+          Number(cloudProfileRow.total_attempts) || 0,
+          baseProfile.totalAttempts
+        ),
+        correctAttempts: Math.max(
+          Number(cloudProfileRow.correct_attempts) || 0,
+          baseProfile.correctAttempts
+        ),
+        dailyStats: {
+          date: getTodayDateString(),
+          sessionsCompleted: Math.max(
+            cloudDaily.sessionsCompleted,
+            localDaily.sessionsCompleted
+          ),
+          wordsMastered: Math.max(cloudDaily.wordsMastered, localDaily.wordsMastered),
+          mutasyabihatSolved: Math.max(
+            cloudDaily.mutasyabihatSolved,
+            localDaily.mutasyabihatSolved
+          ),
+        },
+      };
+    } else {
+      mergedProfile = baseProfile;
+    }
+
+    // Merge level_progress by (surahNumber, mode, difficulty) taking union of completedAyahNumbers
+    const cloudProgressRaw: LevelProgressRecord[] = Array.isArray(progressRes.data)
+      ? progressRes.data.map((row: Record<string, unknown>) => ({
+          surahNumber: Number(row.surah_number),
+          mode: String(row.mode || 'susun_ayat') as LearningModeType,
+          difficulty: (Number(row.difficulty) || 1) as SusunDifficulty,
+          completed: Boolean(row.completed),
+          bestAccuracy: Number(row.best_accuracy) || 0,
+          starsEarned: Number(row.stars_earned) || 0,
+          completedAyahs: Number(row.completed_ayahs) || 0,
+          completedAyahNumbers: Array.isArray(row.completed_ayah_numbers)
+            ? (row.completed_ayah_numbers as number[])
+            : undefined,
+          totalAyahs: Number(row.total_ayahs) || 1,
+          updatedAt: String(row.updated_at || new Date().toISOString()),
+        }))
+      : [];
+
+    const normalizedCloudProgress = normalizeLevelProgressRecords(cloudProgressRaw);
+    const progressMap = new Map<string, LevelProgressRecord>();
+    for (const rec of [...normalizedCloudProgress, ...localState.progressRecords]) {
+      const key = `${rec.surahNumber}:${rec.mode}:${rec.difficulty}`;
+      const existing = progressMap.get(key);
+      if (!existing) {
+        progressMap.set(key, rec);
+      } else {
+        const mergedAyahNums = Array.from(
+          new Set([
+            ...(existing.completedAyahNumbers || []),
+            ...(rec.completedAyahNumbers || []),
+          ])
+        )
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= Math.max(existing.totalAyahs, rec.totalAyahs))
+          .sort((a, b) => a - b);
+        const total = Math.max(existing.totalAyahs, rec.totalAyahs);
+        progressMap.set(key, {
+          ...existing,
+          completedAyahNumbers: mergedAyahNums,
+          completedAyahs: mergedAyahNums.length,
+          completed: mergedAyahNums.length >= total,
+          bestAccuracy: Math.max(existing.bestAccuracy, rec.bestAccuracy),
+          starsEarned: Math.max(existing.starsEarned, rec.starsEarned),
+          totalAyahs: total,
+          updatedAt: existing.updatedAt > rec.updatedAt ? existing.updatedAt : rec.updatedAt,
+        });
+      }
+    }
+    const mergedProgress = Array.from(progressMap.values());
+
+    // Merge srs_murajaah by item_id keeping the most recently reviewed state
+    const validIntervals = new Set([1, 3, 7, 14]);
+    const cloudSrs: SrsMurajaahItem[] = Array.isArray(srsRes.data)
+      ? srsRes.data.map((row: Record<string, unknown>) => {
+          const surahNum = Number(row.surah_number) || 1;
+          const ayahNum = Number(row.ayah_number) || 1;
+          const rawInterval = Number(row.interval_days);
+          return {
+            id: String(row.item_id || `${surahNum}:${ayahNum}`),
+            surahNumber: surahNum,
+            surahNameLatin: String(row.surah_name_latin || ''),
+            ayahNumber: ayahNum,
+            arabic: String(row.arabic || ''),
+            translationId: String(row.translation_id || ''),
+            audioUrl:
+              typeof row.audio_url === 'string' && row.audio_url.startsWith('https://')
+                ? row.audio_url
+                : buildAyahAudioUrl(surahNum, ayahNum, mergedProfile.qari),
+            intervalDays: (validIntervals.has(rawInterval)
+              ? rawInterval
+              : 1) as SrsIntervalDays,
+            nextReviewAt: row.next_review_at
+              ? new Date(String(row.next_review_at)).getTime()
+              : Date.now(),
+            mistakeCount: Math.max(1, Number(row.mistake_count) || 1),
+            consecutiveCorrect: Math.max(0, Number(row.consecutive_correct) || 0),
+            lastReviewedAt: row.last_reviewed_at
+              ? new Date(String(row.last_reviewed_at)).getTime()
+              : Date.now(),
+          };
+        })
+      : [];
+
+    const srsMap = new Map<string, SrsMurajaahItem>();
+    for (const item of [...cloudSrs, ...localState.srsQueue]) {
+      const existing = srsMap.get(item.id);
+      if (!existing || item.lastReviewedAt >= existing.lastReviewedAt) {
+        srsMap.set(item.id, item);
+      }
+    }
+    const mergedSrs = Array.from(srsMap.values());
+
+    // Persist merged state locally and push back up (approved accounts only)
+    await saveProfile(mergedProfile, mergedSolved, true);
+    saveLevelProgressLocal(mergedProgress);
+    saveSolvedMutasyabihatLocal(mergedSolved);
+    try {
+      localStorage.setItem(STORAGE_KEYS.srs, JSON.stringify(mergedSrs));
+    } catch {
+      // Ignore quota
+    }
+
+    if (mergedProgress.length > 0) {
+      await sb.from('level_progress').upsert(
+        mergedProgress.map((r) => ({
+          user_id: userId,
+          surah_number: r.surahNumber,
+          mode: r.mode,
+          difficulty: r.difficulty,
+          completed: r.completed,
+          best_accuracy: r.bestAccuracy,
+          stars_earned: r.starsEarned,
+          completed_ayahs: r.completedAyahs,
+          completed_ayah_numbers: r.completedAyahNumbers || [],
+          total_ayahs: r.totalAyahs,
+          updated_at: r.updatedAt,
+        }))
+      );
+    }
+
+    if (mergedSrs.length > 0) {
+      await sb.from('srs_murajaah').upsert(
+        mergedSrs.map((item) => ({
+          user_id: userId,
+          item_id: item.id,
+          surah_number: item.surahNumber,
+          surah_name_latin: item.surahNameLatin,
+          ayah_number: item.ayahNumber,
+          arabic: item.arabic,
+          translation_id: item.translationId,
+          audio_url: item.audioUrl,
+          interval_days: item.intervalDays,
+          next_review_at: new Date(item.nextReviewAt).toISOString(),
+          mistake_count: item.mistakeCount,
+          consecutive_correct: item.consecutiveCorrect,
+          last_reviewed_at: new Date(item.lastReviewedAt).toISOString(),
+        }))
+      );
+    }
+
+    return {
+      synced: true,
+      approvalStatus: 'approved',
+      role: rawRole,
+      profile: mergedProfile,
+      progressRecords: mergedProgress,
+      srsQueue: mergedSrs,
+      solvedMutasyabihat: mergedSolved,
+    };
+  } catch {
+    return {
+      synced: false,
+      approvalStatus: 'pending',
+      role: 'member',
+      profile: localState.profile,
+      progressRecords: localState.progressRecords,
+      srsQueue: localState.srsQueue,
+      solvedMutasyabihat: localState.solvedMutasyabihat,
+    };
+  }
+}
+
+// =========================================================================
+// ADMIN APPROVAL MANAGEMENT (RLS-PROTECTED — ONLY ADMIN CAN READ/MUTATE)
+// =========================================================================
+
+export async function fetchAdminUsersList(): Promise<{
+  ok: boolean;
+  users: AdminUserRecord[];
+  error?: string;
+}> {
+  const sb = await initSupabaseClient();
+  if (!sb) return { ok: false, users: [], error: 'Koneksi Supabase belum tersedia.' };
+
+  try {
+    let queryRes = await sb
+      .from('profiles')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (queryRes.error && queryRes.error.message.toLowerCase().includes('created_at')) {
+      queryRes = await sb.from('profiles').select('*').limit(200);
+    }
+
+    if (queryRes.error) {
+      return { ok: false, users: [], error: queryRes.error.message };
+    }
+
+    const users: AdminUserRecord[] = (queryRes.data || []).map((row: Record<string, unknown>) => ({
+      id: String(row.id),
+      email: String(row.email || '—'),
+      displayName: String(row.display_name || 'Hafidz'),
+      role: row.role === 'admin' ? 'admin' : 'member',
+      approvalStatus:
+        row.approval_status === 'approved'
+          ? 'approved'
+          : row.approval_status === 'rejected'
+          ? 'rejected'
+          : 'pending',
+      xp: Math.max(0, Number(row.xp) || 0),
+      streakDays: Math.max(1, Number(row.streak_days) || 1),
+      createdAt: String(row.created_at || new Date().toISOString()),
+    }));
+
+    return { ok: true, users };
+  } catch {
+    return { ok: false, users: [], error: 'Gagal memuat daftar pendaftar.' };
+  }
+}
+
+export async function updateUserApprovalStatus(
+  targetUserId: string,
+  nextStatus: 'pending' | 'approved' | 'rejected'
+): Promise<{ ok: boolean; error?: string }> {
+  const sb = await initSupabaseClient();
+  if (!sb || !isUuid(targetUserId)) {
+    return { ok: false, error: 'ID pengguna tidak valid.' };
+  }
+
+  try {
+    const { error } = await sb
+      .from('profiles')
+      .update({
+        approval_status: nextStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', targetUserId);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Gagal memperbarui status pengguna.' };
+  }
+}
+
+export async function updateUserRole(
+  targetUserId: string,
+  nextRole: AccountRole
+): Promise<{ ok: boolean; error?: string }> {
+  const sb = await initSupabaseClient();
+  if (!sb || !isUuid(targetUserId)) {
+    return { ok: false, error: 'ID pengguna tidak valid.' };
+  }
+
+  try {
+    const payload: Record<string, unknown> = {
+      role: nextRole,
+      updated_at: new Date().toISOString(),
+    };
+    if (nextRole === 'admin') {
+      payload.approval_status = 'approved';
+    }
+    const { error } = await sb
+      .from('profiles')
+      .update(payload)
+      .eq('id', targetUserId);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Gagal memperbarui peran admin.' };
+  }
+}
+
+// =========================================================================
+// LIVE LIGA SAFIR LEADERBOARD (REAL SUPABASE USERS)
+// =========================================================================
+
+export async function fetchLiveLeaderboard(limit = 50): Promise<{
+  entries: LeaderboardEntry[];
+  schemaMissing?: boolean;
+}> {
+  const sb = await initSupabaseClient();
+  if (!sb) return { entries: [] };
+
+  try {
+    const { data, error } = await sb
+      .from('leaderboard_entries')
+      .select(
+        'user_id, display_name, avatar_preset_id, avatar_photo_url, xp, streak_days, words_mastered, updated_at'
+      )
+      .order('xp', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      return { entries: [], schemaMissing: isMissingTableError(error) };
+    }
+
+    const entries: LeaderboardEntry[] = (data || []).map((row: Record<string, unknown>) => ({
+      userId: String(row.user_id),
+      displayName: String(row.display_name || 'Hafidz'),
+      avatarPresetId: sanitizeAvatarPreset(row.avatar_preset_id),
+      avatarPhotoUrl: sanitizeAvatarPhoto(row.avatar_photo_url),
+      xp: Math.max(0, Number(row.xp) || 0),
+      streakDays: Math.max(1, Number(row.streak_days) || 1),
+      wordsMastered: Math.max(0, Number(row.words_mastered) || 0),
+      updatedAt: String(row.updated_at || new Date().toISOString()),
+    }));
+
+    return { entries };
+  } catch {
+    return { entries: [] };
+  }
+}
+
+// =========================================================================
+// MULTIPLAYER MABAR CHALLENGE ROOMS (CREATE, JOIN, LIVE SCOREBOARD)
+// =========================================================================
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function mapRoomRow(row: Record<string, unknown>): MabarChallengeRoom {
+  const rawMode = String(row.mode || 'susun_ayat');
+  const mode: LearningModeType =
+    rawMode === 'sambung_ayat' || rawMode === 'tadabbur' ? rawMode : 'susun_ayat';
+  const rawDiff = Number(row.difficulty);
+  const difficulty: SusunDifficulty = rawDiff === 2 ? 2 : rawDiff === 3 ? 3 : 1;
+
+  return {
+    code: String(row.code),
+    creatorId: String(row.creator_id || ''),
+    creatorName: String(row.creator_name || 'Penantang'),
+    title: String(row.title || 'Tantangan Hafalan'),
+    surahNumber: Number(row.surah_number) || 78,
+    surahNameLatin: String(row.surah_name_latin || 'An-Naba'),
+    mode,
+    difficulty,
+    rangeStart: Math.max(1, Number(row.range_start) || 1),
+    rangeEnd: Math.max(1, Number(row.range_end) || 5),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+function mapEntryRow(row: Record<string, unknown>): MabarChallengeEntry {
+  return {
+    challengeCode: String(row.challenge_code),
+    userId: String(row.user_id),
+    displayName: String(row.display_name || 'Peserta'),
+    avatarPresetId: sanitizeAvatarPreset(row.avatar_preset_id),
+    accuracy: Math.min(100, Math.max(0, Number(row.accuracy) || 0)),
+    durationSec: Math.max(0, Number(row.duration_sec) || 0),
+    xpEarned: Math.max(0, Number(row.xp_earned) || 0),
+    starsEarned: Math.min(3, Math.max(0, Number(row.stars_earned) || 0)),
+    completedAt: String(row.completed_at || new Date().toISOString()),
+  };
+}
+
+export async function createMabarChallengeRoom(params: {
+  creatorId: string;
+  creatorName: string;
+  title: string;
+  surahNumber: number;
+  surahNameLatin: string;
+  mode: LearningModeType;
+  difficulty: SusunDifficulty;
+  rangeStart: number;
+  rangeEnd: number;
+}): Promise<{ ok: boolean; room?: MabarChallengeRoom; error?: string; schemaMissing?: boolean }> {
+  const sb = await initSupabaseClient();
+  if (!sb || !isUuid(params.creatorId)) {
+    return {
+      ok: false,
+      error: 'Masuk dengan akun Anda terlebih dahulu untuk membuat ruang tantangan.',
+    };
+  }
+
+  const code = generateRoomCode();
+  const cleanTitle =
+    params.title.trim().slice(0, 72) || `Tantangan QS. ${params.surahNameLatin}`;
+  const cleanName = params.creatorName.trim().slice(0, 40) || 'Penantang';
+
+  const { data, error } = await sb
+    .from('mabar_challenges')
+    .insert({
+      code,
+      creator_id: params.creatorId,
+      creator_name: cleanName,
+      title: cleanTitle,
+      surah_number: params.surahNumber,
+      surah_name_latin: params.surahNameLatin,
+      mode: params.mode,
+      difficulty: params.difficulty,
+      range_start: params.rangeStart,
+      range_end: params.rangeEnd,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    if (isMissingTableError(error)) {
+      return {
+        ok: false,
+        schemaMissing: true,
+        error: 'Tabel Supabase belum dibuat. Jalankan file supabase_schema.sql di SQL Editor Supabase Anda.',
+      };
+    }
+    return { ok: false, error: error?.message || 'Gagal membuat ruang tantangan.' };
+  }
+
+  return { ok: true, room: mapRoomRow(data as Record<string, unknown>) };
+}
+
+export async function fetchMabarChallengeByCode(rawCode: string): Promise<{
+  room: MabarChallengeRoom | null;
+  entries: MabarChallengeEntry[];
+  schemaMissing?: boolean;
+}> {
+  const sb = await initSupabaseClient();
+  const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!sb || cleanCode.length < 4) {
+    return { room: null, entries: [] };
+  }
+
+  try {
+    const [roomRes, entriesRes] = await Promise.all([
+      sb.from('mabar_challenges').select('*').eq('code', cleanCode).maybeSingle(),
+      sb
+        .from('mabar_entries')
+        .select('*')
+        .eq('challenge_code', cleanCode)
+        .order('accuracy', { ascending: false })
+        .order('duration_sec', { ascending: true })
+        .limit(50),
+    ]);
+
+    if (isMissingTableError(roomRes.error) || isMissingTableError(entriesRes.error)) {
+      return { room: null, entries: [], schemaMissing: true };
+    }
+
+    if (!roomRes.data) {
+      return { room: null, entries: [] };
+    }
+
+    return {
+      room: mapRoomRow(roomRes.data as Record<string, unknown>),
+      entries: Array.isArray(entriesRes.data)
+        ? entriesRes.data.map((r) => mapEntryRow(r as Record<string, unknown>))
+        : [],
+    };
+  } catch {
+    return { room: null, entries: [] };
+  }
+}
+
+export async function fetchRecentMabarChallenges(limit = 8): Promise<{
+  rooms: MabarChallengeRoom[];
+  schemaMissing?: boolean;
+}> {
+  const sb = await initSupabaseClient();
+  if (!sb) return { rooms: [] };
+
+  try {
+    const { data, error } = await sb
+      .from('mabar_challenges')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      return { rooms: [], schemaMissing: isMissingTableError(error) };
+    }
+
+    return {
+      rooms: (data || []).map((r) => mapRoomRow(r as Record<string, unknown>)),
+    };
+  } catch {
+    return { rooms: [] };
+  }
+}
+
+export async function submitMabarChallengeScore(params: {
+  challengeCode: string;
+  userId: string;
+  displayName: string;
+  avatarPresetId?: AvatarPresetId;
+  accuracy: number;
+  durationSec: number;
+  xpEarned: number;
+  starsEarned: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  const sb = await initSupabaseClient();
+  if (!sb || !isUuid(params.userId)) {
+    return { ok: false, error: 'Masuk terlebih dahulu untuk mengirim skor ke papan tantangan.' };
+  }
+
+  try {
+    const cleanCode = params.challengeCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleanCode.length < 4 || cleanCode.length > 12) {
+      return { ok: false, error: 'Kode ruang tantangan tidak valid.' };
+    }
+    const { error } = await sb.from('mabar_entries').upsert({
+      challenge_code: cleanCode,
+      user_id: params.userId,
+      display_name: params.displayName.trim().slice(0, 40) || 'Peserta',
+      avatar_preset_id: sanitizeAvatarPreset(params.avatarPresetId),
+      accuracy: Math.min(100, Math.max(0, Math.round(params.accuracy))),
+      duration_sec: Math.max(1, Math.round(params.durationSec)),
+      xp_earned: Math.max(0, Math.round(params.xpEarned)),
+      stars_earned: Math.min(3, Math.max(0, Math.round(params.starsEarned))),
+      completed_at: new Date().toISOString(),
+    });
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Gagal mengirim skor tantangan.' };
+  }
+}

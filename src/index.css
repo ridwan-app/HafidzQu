@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Nunito', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-editorial: 'Fraunces', Georgia, serif;
+    --font-arabic-amiri: 'Amiri', serif;
+    --font-arabic-scheherazade: 'Scheherazade New', serif;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overscroll-behavior-y: none;
+  }
+}
+
+/* Arabic Mushaf rendering */
+.font-arabic-amiri {
+  font-family: var(--font-arabic-amiri);
+  font-feature-settings: "liga" 1, "calt" 1;
+}
+
+.font-arabic-scheherazade {
+  font-family: var(--font-arabic-scheherazade);
+  font-feature-settings: "liga" 1, "calt" 1;
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
+}
+
+/* Respectful gentle shake on wrong tap (no comical bounce or explosion) */
+@keyframes gentle-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+
+.animate-gentle-shake {
+  animation: gentle-shake 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gentle-shake {
+    animation: none;
+  }
+}
+
+/* Safe area bottom padding for mobile PWA */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

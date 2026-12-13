@@ -1,0 +1,934 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  Flame,
+  Loader2,
+  Lock,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Star,
+  Target,
+  Unlock,
+  UserCheck,
+  UserPlus,
+  UserX,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  AccountApprovalStatus,
+  AdminUserRecord,
+  AgeMode,
+  ArabicFontFamily,
+  CloudAuthUser,
+  QariId,
+  UserProfile,
+} from '../types';
+import { getArabicFontClass, getThemeClasses } from '../utils/themeTokens';
+import {
+  fetchAdminUsersList,
+  formatAccountLabel,
+  signInWithEmail,
+  signOutSupabase,
+  signUpWithEmail,
+  updateUserApprovalStatus,
+  updateUserRole,
+} from '../services/supabaseClient';
+import { PlayerAvatar, PlayerAvatarEditor } from './PlayerAvatar';
+import { PWAInstallButton } from './PWAInstallButton';
+import islamicHeroBanner from '../assets/images/islamic_hero_banner_1797086420465.jpg';
+
+interface StatistikViewProps {
+  profile: UserProfile;
+  authUser: CloudAuthUser | null;
+  accountStatus: AccountApprovalStatus;
+  isApprovedAccount: boolean;
+  isAdminAccount: boolean;
+  supabaseAvailable: boolean;
+  isSyncingCloud: boolean;
+  cloudSchemaMissing: boolean;
+  cloudSyncError: string | null;
+  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onManualSyncCloud: () => Promise<{
+    approvalStatus: AccountApprovalStatus;
+    role: 'member' | 'admin';
+    syncError?: string;
+  } | null>;
+}
+
+type AdminFilterTab = 'pending' | 'approved' | 'rejected';
+
+export const StatistikView: React.FC<StatistikViewProps> = ({
+  profile,
+  authUser,
+  accountStatus,
+  isApprovedAccount,
+  isAdminAccount,
+  supabaseAvailable,
+  isSyncingCloud,
+  cloudSchemaMissing,
+  cloudSyncError,
+  onUpdateProfile,
+  onManualSyncCloud,
+}) => {
+  const theme = getThemeClasses();
+  const arabicFontClass = getArabicFontClass(profile.arabicFontFamily);
+
+  // Supabase Auth form state
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  // Admin approval panel state
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [adminFilter, setAdminFilter] = useState<AdminFilterTab>('pending');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminActionId, setAdminActionId] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (!isAdminAccount) return;
+    setAdminLoading(true);
+    setAdminFeedback((prev) => (prev && !prev.ok ? null : prev));
+    try {
+      const res = await fetchAdminUsersList();
+      if (res.ok) {
+        setAdminUsers(res.users);
+      } else if (res.error) {
+        setAdminFeedback({ ok: false, message: res.error });
+      }
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [isAdminAccount]);
+
+  useEffect(() => {
+    if (isAdminAccount) {
+      loadAdminUsers();
+    } else {
+      setAdminUsers([]);
+    }
+  }, [isAdminAccount, loadAdminUsers]);
+
+  const handleAdminDecision = async (
+    target: AdminUserRecord,
+    nextStatus: 'approved' | 'rejected'
+  ) => {
+    setAdminActionId(target.id);
+    setAdminFeedback(null);
+    try {
+      const res = await updateUserApprovalStatus(target.id, nextStatus);
+      if (res.ok) {
+        setAdminUsers((prev) =>
+          prev.map((u) =>
+            u.id === target.id ? { ...u, approvalStatus: nextStatus } : u
+          )
+        );
+        setAdminFeedback({
+          ok: true,
+          message:
+            nextStatus === 'approved'
+              ? `Akun ${target.displayName} (${formatAccountLabel(target.email)}) telah disetujui.`
+              : `Pendaftaran ${target.displayName} ditolak.`,
+        });
+      } else {
+        setAdminFeedback({
+          ok: false,
+          message: res.error || 'Gagal memperbarui status persetujuan.',
+        });
+      }
+    } finally {
+      setAdminActionId(null);
+    }
+  };
+
+  const handleToggleAdminRole = async (target: AdminUserRecord) => {
+    const nextRole = target.role === 'admin' ? 'member' : 'admin';
+    setAdminActionId(target.id);
+    setAdminFeedback(null);
+    try {
+      const res = await updateUserRole(target.id, nextRole);
+      if (res.ok) {
+        setAdminUsers((prev) =>
+          prev.map((u) =>
+            u.id === target.id
+              ? {
+                  ...u,
+                  role: nextRole,
+                  approvalStatus: nextRole === 'admin' ? 'approved' : u.approvalStatus,
+                }
+              : u
+          )
+        );
+        setAdminFeedback({
+          ok: true,
+          message:
+            nextRole === 'admin'
+              ? `${target.displayName} (${formatAccountLabel(target.email)}) kini menjadi Admin.`
+              : `Hak Admin untuk ${target.displayName} telah dicabut.`,
+        });
+      } else {
+        setAdminFeedback({
+          ok: false,
+          message: res.error || 'Gagal memperbarui peran Admin.',
+        });
+      }
+    } finally {
+      setAdminActionId(null);
+    }
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthFeedback(null);
+    try {
+      if (authTab === 'login') {
+        const res = await signInWithEmail(emailInput, passwordInput);
+        if (!res.ok) {
+          setAuthFeedback({ ok: false, message: res.error || 'Gagal masuk.' });
+        } else {
+          setPasswordInput('');
+          setAuthFeedback({
+            ok: true,
+            message: 'Berhasil masuk! Memeriksa status persetujuan akun Anda...',
+          });
+        }
+      } else {
+        const res = await signUpWithEmail(
+          emailInput,
+          passwordInput,
+          profile.displayName || 'Hafidz'
+        );
+        if (!res.ok) {
+          setAuthFeedback({ ok: false, message: res.error || 'Gagal mendaftar.' });
+        } else if (res.needsEmailConfirm) {
+          setPasswordInput('');
+          setAuthFeedback({
+            ok: true,
+            message:
+              'Pendaftaran terkirim! Cek email Anda untuk konfirmasi, lalu tunggu persetujuan Admin.',
+          });
+        } else {
+          setPasswordInput('');
+          setAuthFeedback({
+            ok: true,
+            message:
+              'Akun berhasil dibuat! Memeriksa status akses Anda di database...',
+          });
+        }
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthLoading(true);
+    setAuthFeedback(null);
+    try {
+      await signOutSupabase();
+      setAuthFeedback({
+        ok: true,
+        message: 'Anda keluar ke mode tamu. Progres lokal tetap aman di perangkat ini.',
+      });
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const accuracyLabel =
+    profile.totalAttempts > 0
+      ? `${Math.round((profile.correctAttempts / profile.totalAttempts) * 100)}%`
+      : '—';
+
+  const level = Math.floor(profile.xp / 1000) + 1;
+  const levelTitle =
+    level >= 5 ? 'Hafidz Mutqin' : level >= 3 ? 'Penjaga Juz Amma' : 'Al-Hafidz Pemula';
+
+  const pendingCount = adminUsers.filter((u) => u.approvalStatus === 'pending').length;
+  const approvedCount = adminUsers.filter((u) => u.approvalStatus === 'approved').length;
+  const rejectedCount = adminUsers.filter((u) => u.approvalStatus === 'rejected').length;
+  const filteredAdminUsers = adminUsers.filter((u) => u.approvalStatus === adminFilter);
+
+  return (
+    <div className="space-y-4">
+      {/* Unified Sunlit Islamic Profile Banner matching Beranda */}
+      <section className="relative overflow-hidden rounded-3xl p-4 sm:p-5 min-h-[120px] flex items-end bg-gradient-to-br from-[#6ED0EC] to-[#8AD8A7] border-2 border-[#BFE6DE] shadow-[0_8px_22px_rgba(14,116,144,0.14)]">
+        <img
+          src={islamicHeroBanner}
+          alt="Ilustrasi masjid pagi cerah"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#0E4A39]/65 via-[#0E4A39]/25 to-transparent pointer-events-none"
+        />
+
+        <div className="relative z-10 flex items-center gap-3.5 w-full">
+          <PlayerAvatar profile={profile} size={66} shape="circle" />
+          <div className="min-w-0 flex-1 backdrop-blur-md bg-white/88 border border-white rounded-2xl px-3.5 py-2.5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 truncate leading-tight">
+                {profile.displayName}
+              </h1>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-black leading-none shrink-0 ${
+                  isAdminAccount
+                    ? 'bg-indigo-600 text-white'
+                    : isApprovedAccount
+                    ? 'bg-[#1E9E63] text-white'
+                    : accountStatus === 'pending'
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {isAdminAccount
+                  ? 'Admin'
+                  : isApprovedAccount
+                  ? 'Terverifikasi'
+                  : accountStatus === 'pending'
+                  ? 'Menunggu'
+                  : 'Mode Tamu'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 mt-1">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#1E9E63] text-white text-[11px] font-extrabold leading-none">
+                Lv. {level}
+              </span>
+              <span className="text-xs font-extrabold text-slate-700 truncate">
+                {levelTitle}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4 Compact KPI Cards (2x2 Mobile, 4 Columns Tablet/Desktop) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#FFF6EE] to-[#FFE7D4] border-2 border-[#F5AF79] border-b-4 border-b-[#DE894B]">
+          <p className="text-xs font-extrabold text-orange-900/75">Streak</p>
+          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-slate-900">
+            <Flame className="w-5 h-5 text-orange-500" />
+            <span>{profile.streakDays} hr</span>
+          </p>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#EEFCF4] to-[#D5F5E4] border-2 border-[#59C992] border-b-4 border-b-[#2B9F69]">
+          <p className="text-xs font-extrabold text-emerald-900/75">Akurasi</p>
+          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-[#147A4B]">
+            <Target className="w-5 h-5 text-[#1E9E63]" />
+            <span>{accuracyLabel}</span>
+          </p>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#FFF9E6] to-[#FFEDC0] border-2 border-[#E9B545] border-b-4 border-b-[#CC911A]">
+          <p className="text-xs font-extrabold text-amber-900/75">Bintang</p>
+          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-slate-900">
+            <Star className="w-5 h-5 text-amber-500 fill-amber-400" />
+            <span>{profile.stars}</span>
+          </p>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#ECFAFF] to-[#D4EFFB] border-2 border-[#4EB7DF] border-b-4 border-b-[#2B94BE]">
+          <p className="text-xs font-extrabold text-sky-900/75">Kata Dikuasai</p>
+          <p className="text-2xl font-black tabular-nums mt-0.5 text-slate-900">
+            {profile.wordsMastered}
+          </p>
+        </div>
+      </div>
+
+      {/* PANEL PERSETUJUAN ADMIN (Hanya tampil untuk akun Admin) */}
+      {isAdminAccount && (
+        <section className={`p-4 sm:p-5 space-y-3.5 ${theme.card}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-indigo-600" />
+              <span>Panel Persetujuan Admin</span>
+            </h2>
+            <button
+              type="button"
+              onClick={loadAdminUsers}
+              disabled={adminLoading}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#EEF6FB] hover:bg-[#E1EFF8] border border-[#CDE1EE] text-xs font-extrabold text-slate-700 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+              <span>Segarkan</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#E9F2F2] border border-[#D4E4E2]">
+            {(
+              [
+                { id: 'pending' as AdminFilterTab, label: `Menunggu (${pendingCount})` },
+                { id: 'approved' as AdminFilterTab, label: `Disetujui (${approvedCount})` },
+                { id: 'rejected' as AdminFilterTab, label: `Ditolak (${rejectedCount})` },
+              ]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setAdminFilter(tab.id)}
+                className={`min-h-[34px] px-2 rounded-full text-[11px] font-extrabold whitespace-nowrap transition-colors ${
+                  adminFilter === tab.id
+                    ? 'bg-[#22A96B] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {adminFeedback && (
+            <div
+              role="status"
+              className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                adminFeedback.ok
+                  ? 'bg-[#E8F8F0] border-[#A7E3C6] text-[#14653D]'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {adminFeedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{adminFeedback.message}</span>
+            </div>
+          )}
+
+          {adminLoading && adminUsers.length === 0 ? (
+            <div className="py-6 text-center text-xs font-bold text-slate-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#1E9E63]" />
+              <span>Memuat daftar pengguna...</span>
+            </div>
+          ) : filteredAdminUsers.length === 0 ? (
+            <p className="text-xs font-semibold text-slate-500 bg-[#F7FBFA] border border-[#E2EFEC] rounded-2xl p-4 text-center">
+              {adminFilter === 'pending'
+                ? 'Tidak ada pendaftar yang menunggu persetujuan saat ini.'
+                : adminFilter === 'approved'
+                ? 'Belum ada pengguna yang disetujui.'
+                : 'Tidak ada pendaftar yang ditolak.'}
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-[320px] overflow-y-auto pr-0.5">
+              {filteredAdminUsers.map((u) => {
+                const isSelf = authUser?.id === u.id;
+                const busy = adminActionId === u.id;
+                return (
+                  <div
+                    key={u.id}
+                    className="p-3 rounded-2xl bg-[#F8FCFB] border border-[#DCEBE8] flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-black text-slate-900 truncate">
+                        {u.displayName}{' '}
+                        {u.role === 'admin' && (
+                          <span className="text-[10.5px] font-black text-indigo-600">(Admin)</span>
+                        )}
+                      </p>
+                      <p className="text-[11px] font-bold text-slate-500 truncate">
+                        {formatAccountLabel(u.email)} · {u.xp} XP
+                      </p>
+                    </div>
+
+                    {!isSelf && (
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {u.approvalStatus !== 'approved' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleAdminDecision(u, 'approved')}
+                            className="min-h-[34px] px-3 py-1 rounded-xl bg-[#1E9E63] hover:bg-[#168452] text-white text-xs font-black inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            {busy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            )}
+                            <span>Setujui</span>
+                          </button>
+                        )}
+                        {u.approvalStatus === 'approved' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleToggleAdminRole(u)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-black inline-flex items-center gap-1 disabled:opacity-50 border ${
+                              u.role === 'admin'
+                                ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-700'
+                                : 'bg-white hover:bg-indigo-50 border-[#D4E4E2] text-slate-700'
+                            }`}
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>{u.role === 'admin' ? 'Cabut Admin' : 'Jadikan Admin'}</span>
+                          </button>
+                        )}
+                        {u.role !== 'admin' && u.approvalStatus !== 'rejected' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleAdminDecision(u, 'rejected')}
+                            className="min-h-[34px] px-3 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>Tolak</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Responsive 2-Column Layout for Settings & Typography on Desktop */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        {/* Left Column: Avatar, Name, Qari, Age Mode, Sound & All Juz */}
+        <div className={`p-4 space-y-4 ${theme.card}`}>
+          <div className="space-y-3">
+            <h2 className="text-sm font-black text-slate-900">Foto &amp; Karakter Profil</h2>
+            <PlayerAvatarEditor profile={profile} onUpdateProfile={onUpdateProfile} />
+          </div>
+
+          <div className="space-y-1.5 pt-3 border-t border-[#E6F0EE]">
+            <label
+              htmlFor="profile-display-name"
+              className="block text-xs font-extrabold text-slate-600"
+            >
+              Nama Pemain
+            </label>
+            <input
+              id="profile-display-name"
+              type="text"
+              value={profile.displayName}
+              onChange={(e) => onUpdateProfile({ displayName: e.target.value })}
+              placeholder="Masukkan nama Anda"
+              className={`w-full min-h-[44px] px-3.5 py-2 text-sm font-bold ${theme.inputField}`}
+            />
+          </div>
+
+          <div className="space-y-2.5 pt-3 border-t border-[#E6F0EE]">
+            <h2 className="text-sm font-black text-slate-900">Qari Murottal</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { id: 'ar.husary', name: 'Al-Husary', note: 'Tajwid & tartil' },
+                  { id: 'ar.alafasy', name: 'Al-Afasy', note: 'Irama merdu' },
+                ] as Array<{ id: QariId; name: string; note: string }>
+              ).map((q) => {
+                const active = profile.qari === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => onUpdateProfile({ qari: q.id })}
+                    className={`p-3 text-left transition-all ${
+                      active ? theme.tileSelected : theme.tileBtn
+                    }`}
+                  >
+                    <p className="text-xs font-extrabold flex items-center justify-between">
+                      <span>{q.name}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-[#1E9E63]" />}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-500 mt-0.5">{q.note}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2.5 pt-3 border-t border-[#E6F0EE]">
+            <h2 className="text-sm font-black text-slate-900">Gaya Bahasa Panduan</h2>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'anak', label: 'Anak' },
+                  { id: 'remaja', label: 'Remaja' },
+                  { id: 'dewasa', label: 'Dewasa' },
+                ] as Array<{ id: AgeMode; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onUpdateProfile({ ageMode: m.id })}
+                  className={`min-h-[40px] px-2 py-1.5 text-xs font-extrabold ${
+                    profile.ageMode === m.id ? theme.tileSelected : theme.tileBtn
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5 pt-3 border-t border-[#E6F0EE]">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">Efek Suara Latihan</p>
+                <p className="text-[11px] font-semibold text-slate-500">
+                  Nada lembut saat kata cocok
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateProfile({ soundEnabled: !profile.soundEnabled })}
+                className={`min-h-[40px] px-3.5 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 ${
+                  profile.soundEnabled ? theme.primaryBtn : theme.secondaryBtn
+                }`}
+              >
+                {profile.soundEnabled ? (
+                  <>
+                    <Volume2 className="w-4 h-4" />
+                    <span>Aktif</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-4 h-4" />
+                    <span>Mati</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E6F0EE]">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">Akses 30 Juz Lengkap</p>
+                <p className="text-[11px] font-semibold text-slate-500">
+                  {isApprovedAccount
+                    ? 'Buka seluruh 114 surah Al-Qur\'an'
+                    : 'Tersedia setelah akun disetujui Admin'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isApprovedAccount}
+                onClick={() => onUpdateProfile({ allJuzUnlocked: !profile.allJuzUnlocked })}
+                className={`min-h-[40px] px-3.5 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-55 ${
+                  isApprovedAccount && profile.allJuzUnlocked
+                    ? theme.primaryBtn
+                    : theme.secondaryBtn
+                }`}
+              >
+                {!isApprovedAccount ? (
+                  <>
+                    <Lock className="w-4 h-4 text-amber-600" />
+                    <span>Terkunci</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-4 h-4" />
+                    <span>{profile.allJuzUnlocked ? 'Terbuka' : 'Buka Semua'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Akun & Sinkronisasi + Tipografi Mushaf + Pasang Aplikasi */}
+        <div className="space-y-4">
+          {supabaseAvailable && (
+            <div className={`p-4 space-y-3.5 ${theme.card}`}>
+              <h2 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Cloud className="w-4 h-4 text-[#1E9E63]" />
+                <span>Akun &amp; Penyimpanan Database</span>
+              </h2>
+
+              {authUser ? (
+                <div className="space-y-3">
+                  {isApprovedAccount ? (
+                    <div className="p-3 rounded-2xl bg-[#EEFBF4] border border-[#BEEAD2] flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-[#1A7A4C]">
+                          {isAdminAccount ? 'Akun Admin Aktif' : 'Akun Disetujui & Terhubung'}
+                        </p>
+                        <p className="text-xs sm:text-sm font-black text-slate-900 truncate">
+                          {formatAccountLabel(authUser.email)}
+                        </p>
+                      </div>
+                      <CheckCircle2 className="w-5 h-5 text-[#1E9E63] shrink-0" />
+                    </div>
+                  ) : accountStatus === 'rejected' ? (
+                    <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1">
+                      <p className="text-xs font-black text-rose-800 flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>Pendaftaran Belum Disetujui Admin</span>
+                      </p>
+                      <p className="text-[11px] font-semibold text-rose-700 leading-relaxed">
+                        Akun <strong>{formatAccountLabel(authUser.email)}</strong> belum disetujui. Anda masih dapat
+                        berlatih Juz 30 dalam mode tamu (tersimpan di perangkat).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
+                      <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Menunggu Persetujuan Admin</span>
+                      </p>
+                      <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
+                        Pendaftaran untuk <strong>{formatAccountLabel(authUser.email)}</strong> sudah diterima. Selama
+                        menunggu persetujuan, progres tersimpan lokal di perangkat dan fitur cloud
+                        (Tasmi&apos; AI, Mabar, 30 Juz) akan terbuka otomatis setelah disetujui.
+                      </p>
+                    </div>
+                  )}
+
+                  {cloudSchemaMissing && (
+                    <p className="text-[11.5px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-2.5 leading-snug">
+                      Jalankan file{' '}
+                      <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">
+                        supabase_schema.sql
+                      </code>{' '}
+                      di SQL Editor Supabase Anda untuk mengaktifkan tabel &amp; persetujuan Admin.
+                    </p>
+                  )}
+
+                  {cloudSyncError && !cloudSchemaMissing && (
+                    <p className="text-[11.5px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-snug">
+                      Kendala sinkronisasi database: {cloudSyncError}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={isSyncingCloud}
+                      onClick={async () => {
+                        const res = await onManualSyncCloud();
+                        if (!res) return;
+                        if (res.syncError) {
+                          setAuthFeedback({
+                            ok: false,
+                            message: `Gagal memeriksa status: ${res.syncError}`,
+                          });
+                        } else if (res.approvalStatus === 'approved' && res.role === 'admin') {
+                          setAuthFeedback({
+                            ok: true,
+                            message: 'Akun Admin aktif! Panel Persetujuan Admin kini tersedia di atas.',
+                          });
+                        } else if (res.approvalStatus === 'approved') {
+                          setAuthFeedback({
+                            ok: true,
+                            message: 'Akun sudah disetujui dan tersinkronisasi dengan database.',
+                          });
+                        } else {
+                          setAuthFeedback({
+                            ok: true,
+                            message: 'Status akun masih menunggu persetujuan Admin.',
+                          });
+                        }
+                      }}
+                      className={`min-h-[42px] px-3 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${theme.secondaryBtn}`}
+                    >
+                      <RefreshCw
+                        className={`w-4 h-4 text-[#1E9E63] shrink-0 ${
+                          isSyncingCloud ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>
+                        {isSyncingCloud
+                          ? 'Memeriksa...'
+                          : isApprovedAccount
+                          ? 'Sinkronkan'
+                          : 'Cek Status'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={authLoading}
+                      onClick={handleSignOut}
+                      className="min-h-[42px] px-3 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 text-rose-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" />
+                      <span>Keluar Akun</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleAuthSubmit} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[#E9F2F2] border border-[#D4E4E2]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('login');
+                        setAuthFeedback(null);
+                      }}
+                      className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
+                        authTab === 'login'
+                          ? 'bg-[#22A96B] text-white shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('register');
+                        setAuthFeedback(null);
+                      }}
+                      className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
+                        authTab === 'register'
+                          ? 'bg-[#22A96B] text-white shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Daftar Baru
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      required
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Username atau email (mis. ridwan)"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="Kata sandi (minimal 6 karakter)"
+                      autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
+                      className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className={`w-full min-h-[44px] px-4 py-2 text-xs sm:text-sm inline-flex items-center justify-center gap-2 ${theme.primaryBtn}`}
+                  >
+                    {authLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : authTab === 'login' ? (
+                      <LogIn className="w-4 h-4" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" />
+                    )}
+                    <span>
+                      {authTab === 'login' ? 'Masuk ke Akun' : 'Kirim Pendaftaran ke Admin'}
+                    </span>
+                  </button>
+                </form>
+              )}
+
+              {authFeedback && (
+                <div
+                  role="status"
+                  className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                    authFeedback.ok
+                      ? 'bg-[#E8F8F0] border-[#A7E3C6] text-[#14653D]'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {authFeedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{authFeedback.message}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tipografi Mushaf */}
+          <div className={`p-4 space-y-3.5 ${theme.card}`}>
+            <h2 className="text-sm font-black text-slate-900">Tipografi Mushaf</h2>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { id: 'amiri', label: 'Amiri' },
+                  { id: 'scheherazade', label: 'Scheherazade' },
+                ] as Array<{ id: ArabicFontFamily; label: string }>
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onUpdateProfile({ arabicFontFamily: f.id })}
+                  className={`min-h-[42px] px-3 py-2 text-xs font-extrabold ${
+                    profile.arabicFontFamily === f.id ? theme.tileSelected : theme.tileBtn
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="arabic-font-size" className="font-bold text-slate-600">
+                  Ukuran Huruf Arab
+                </label>
+                <span className="font-black tabular-nums text-[#188652]">
+                  {profile.arabicFontSize} px
+                </span>
+              </div>
+              <input
+                id="arabic-font-size"
+                type="range"
+                min={24}
+                max={44}
+                step={2}
+                value={profile.arabicFontSize}
+                onChange={(e) =>
+                  onUpdateProfile({ arabicFontSize: Number(e.target.value) })
+                }
+                className="w-full accent-[#1E9E63] cursor-pointer"
+              />
+            </div>
+
+            <div className={`p-4 text-center ${theme.mushafPaper}`}>
+              <p
+                dir="rtl"
+                style={{ fontSize: `${profile.arabicFontSize}px`, lineHeight: 1.9 }}
+                className={`${arabicFontClass} text-slate-900`}
+              >
+                بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
+              </p>
+            </div>
+          </div>
+
+          {/* Pasang Aplikasi (PWA) */}
+          <div className={`p-4 space-y-2.5 ${theme.card}`}>
+            <h2 className="text-sm font-black text-slate-900">Aplikasi di Perangkat</h2>
+            <PWAInstallButton
+              ageMode={profile.ageMode}
+              colorScheme={profile.colorScheme}
+              fullWidth
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

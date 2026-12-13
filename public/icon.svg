@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#065F46"/>
+  <g transform="translate(256 256)">
+    <!-- Subtle Rub el Hizb octagonal star -->
+    <rect x="-132" y="-132" width="264" height="264" rx="22" fill="none" stroke="#F59E0B" stroke-width="14" opacity="0.9"/>
+    <rect x="-132" y="-132" width="264" height="264" rx="22" transform="rotate(45)" fill="none" stroke="#F59E0B" stroke-width="14" opacity="0.9"/>
+    <!-- Open Mushaf emblem -->
+    <path d="M-86 -42 C-50 -56 -18 -50 0 -30 C18 -50 50 -56 86 -42 L86 58 C50 44 18 50 0 70 C-18 50 -50 44 -86 58 Z" fill="#FAF6F0"/>
+    <path d="M0 -30 L0 70" stroke="#065F46" stroke-width="8" stroke-linecap="round"/>
+    <path d="M-60 -8 L-22 -2 M-60 18 L-22 24 M22 -2 L60 -8 M22 24 L60 18" stroke="#065F46" stroke-width="7" stroke-linecap="round" opacity="0.65"/>
+  </g>
+</svg>

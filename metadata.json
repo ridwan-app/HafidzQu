@@ -1,0 +1,6 @@
+{
+  "name": "HafidzQu",
+  "description": "Kunci Hafalan, Anti Ketuker — Aplikasi tahfidz dan muraja'ah Al-Qur'an adaptif untuk Anak, Remaja, dan Dewasa.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
