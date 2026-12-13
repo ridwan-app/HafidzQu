@@ -1,10 +1,40 @@
-export async function GET(): Promise<Response> {
-  const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-  const rawAnonKey = (
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
+interface VercelRequestLike {
+  method?: string;
+}
+
+interface VercelResponseLike {
+  status: (code: number) => VercelResponseLike;
+  setHeader: (name: string, value: string) => void;
+  json: (body: unknown) => void;
+}
+
+function readFirstEnv(names: string[]): string {
+  for (const name of names) {
+    const val = process.env[name]?.trim();
+    if (val) return val.replace(/^["']|["']$/g, '').trim();
+  }
+  return '';
+}
+
+export default function handler(req: VercelRequestLike, res: VercelResponseLike): void {
+  if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const rawUrl = readFirstEnv([
+    'VITE_SUPABASE_URL',
+    'SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+  ]);
+  const rawAnonKey = readFirstEnv([
+    'VITE_SUPABASE_ANON_KEY',
+    'SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'SUPABASE_PUBLISHABLE_KEY',
+    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  ]);
 
   let safeUrl = '';
   if (rawUrl) {
@@ -34,16 +64,10 @@ export async function GET(): Promise<Response> {
 
   const safeAnonKey = safeUrl && isPublicClientKey ? rawAnonKey : '';
 
-  return Response.json(
-    {
-      configured: Boolean(safeUrl && safeAnonKey),
-      url: safeUrl,
-      anonKey: safeAnonKey,
-    },
-    {
-      headers: {
-        'Cache-Control': 'no-store',
-      },
-    }
-  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    configured: Boolean(safeUrl && safeAnonKey),
+    url: safeUrl,
+    anonKey: safeAnonKey,
+  });
 }

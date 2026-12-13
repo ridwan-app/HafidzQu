@@ -647,218 +647,229 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
 
         {/* Right Column: Akun & Sinkronisasi + Tipografi Mushaf + Pasang Aplikasi */}
         <div className="space-y-4">
-          {supabaseAvailable && (
-            <div className={`p-4 space-y-3.5 ${theme.card}`}>
-              <h2 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
-                <Cloud className="w-4 h-4 text-[#1E9E63]" />
-                <span>Akun &amp; Penyimpanan Database</span>
-              </h2>
+          <div className={`p-4 space-y-3.5 ${theme.card}`}>
+            <h2 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+              <Cloud className="w-4 h-4 text-[#1E9E63]" />
+              <span>Akun &amp; Penyimpanan Database</span>
+            </h2>
 
-              {authUser ? (
-                <div className="space-y-3">
-                  {isApprovedAccount ? (
-                    <div className="p-3 rounded-2xl bg-[#EEFBF4] border border-[#BEEAD2] flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold text-[#1A7A4C]">
-                          {isAdminAccount ? 'Akun Admin Aktif' : 'Akun Disetujui & Terhubung'}
-                        </p>
-                        <p className="text-xs sm:text-sm font-black text-slate-900 truncate">
-                          {formatAccountLabel(authUser.email)}
-                        </p>
-                      </div>
-                      <CheckCircle2 className="w-5 h-5 text-[#1E9E63] shrink-0" />
-                    </div>
-                  ) : accountStatus === 'rejected' ? (
-                    <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1">
-                      <p className="text-xs font-black text-rose-800 flex items-center gap-1.5">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>Pendaftaran Belum Disetujui Admin</span>
+            {!supabaseAvailable ? (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-1.5">
+                <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Koneksi Supabase belum terbaca</span>
+                </p>
+                <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
+                  Pastikan <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">VITE_SUPABASE_URL</code> dan{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">VITE_SUPABASE_ANON_KEY</code> (atau{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">SUPABASE_URL</code> &amp;{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">SUPABASE_ANON_KEY</code>) sudah diisi di Environment Variables lalu lakukan <strong>Redeploy</strong>.
+                </p>
+              </div>
+            ) : authUser ? (
+              <div className="space-y-3">
+                {isApprovedAccount ? (
+                  <div className="p-3 rounded-2xl bg-[#EEFBF4] border border-[#BEEAD2] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold text-[#1A7A4C]">
+                        {isAdminAccount ? 'Akun Admin Aktif' : 'Akun Disetujui & Terhubung'}
                       </p>
-                      <p className="text-[11px] font-semibold text-rose-700 leading-relaxed">
-                        Akun <strong>{formatAccountLabel(authUser.email)}</strong> belum disetujui. Anda masih dapat
-                        berlatih Juz 30 dalam mode tamu (tersimpan di perangkat).
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
-                      <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>Menunggu Persetujuan Admin</span>
-                      </p>
-                      <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
-                        Pendaftaran untuk <strong>{formatAccountLabel(authUser.email)}</strong> sudah diterima. Selama
-                        menunggu persetujuan, progres tersimpan lokal di perangkat dan fitur cloud
-                        (Tasmi&apos; AI, Mabar, 30 Juz) akan terbuka otomatis setelah disetujui.
+                      <p className="text-xs sm:text-sm font-black text-slate-900 truncate">
+                        {formatAccountLabel(authUser.email)}
                       </p>
                     </div>
-                  )}
-
-                  {cloudSchemaMissing && (
-                    <p className="text-[11.5px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-2.5 leading-snug">
-                      Jalankan file{' '}
-                      <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">
-                        supabase_schema.sql
-                      </code>{' '}
-                      di SQL Editor Supabase Anda untuk mengaktifkan tabel &amp; persetujuan Admin.
+                    <CheckCircle2 className="w-5 h-5 text-[#1E9E63] shrink-0" />
+                  </div>
+                ) : accountStatus === 'rejected' ? (
+                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1">
+                    <p className="text-xs font-black text-rose-800 flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Pendaftaran Belum Disetujui Admin</span>
                     </p>
-                  )}
-
-                  {cloudSyncError && !cloudSchemaMissing && (
-                    <p className="text-[11.5px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-snug">
-                      Kendala sinkronisasi database: {cloudSyncError}
+                    <p className="text-[11px] font-semibold text-rose-700 leading-relaxed">
+                      Akun <strong>{formatAccountLabel(authUser.email)}</strong> belum disetujui. Anda masih dapat
+                      berlatih Juz 30 dalam mode tamu (tersimpan di perangkat).
                     </p>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      disabled={isSyncingCloud}
-                      onClick={async () => {
-                        const res = await onManualSyncCloud();
-                        if (!res) return;
-                        if (res.syncError) {
-                          setAuthFeedback({
-                            ok: false,
-                            message: `Gagal memeriksa status: ${res.syncError}`,
-                          });
-                        } else if (res.approvalStatus === 'approved' && res.role === 'admin') {
-                          setAuthFeedback({
-                            ok: true,
-                            message: 'Akun Admin aktif! Panel Persetujuan Admin kini tersedia di atas.',
-                          });
-                        } else if (res.approvalStatus === 'approved') {
-                          setAuthFeedback({
-                            ok: true,
-                            message: 'Akun sudah disetujui dan tersinkronisasi dengan database.',
-                          });
-                        } else {
-                          setAuthFeedback({
-                            ok: true,
-                            message: 'Status akun masih menunggu persetujuan Admin.',
-                          });
-                        }
-                      }}
-                      className={`min-h-[42px] px-3 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${theme.secondaryBtn}`}
-                    >
-                      <RefreshCw
-                        className={`w-4 h-4 text-[#1E9E63] shrink-0 ${
-                          isSyncingCloud ? 'animate-spin' : ''
-                        }`}
-                      />
-                      <span>
-                        {isSyncingCloud
-                          ? 'Memeriksa...'
-                          : isApprovedAccount
-                          ? 'Sinkronkan'
-                          : 'Cek Status'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={handleSignOut}
-                      className="min-h-[42px] px-3 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 text-rose-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-                    >
-                      <LogOut className="w-4 h-4 shrink-0" />
-                      <span>Keluar Akun</span>
-                    </button>
                   </div>
-                </div>
-              ) : (
-                <form onSubmit={handleAuthSubmit} className="space-y-3">
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[#E9F2F2] border border-[#D4E4E2]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab('login');
-                        setAuthFeedback(null);
-                      }}
-                      className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
-                        authTab === 'login'
-                          ? 'bg-[#22A96B] text-white shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Masuk
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab('register');
-                        setAuthFeedback(null);
-                      }}
-                      className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
-                        authTab === 'register'
-                          ? 'bg-[#22A96B] text-white shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Daftar Baru
-                    </button>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
+                    <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Menunggu Persetujuan Admin</span>
+                    </p>
+                    <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
+                      Pendaftaran untuk <strong>{formatAccountLabel(authUser.email)}</strong> sudah diterima. Selama
+                      menunggu persetujuan, progres tersimpan lokal di perangkat dan fitur cloud
+                      (Tasmi&apos; AI, Mabar, 30 Juz) akan terbuka otomatis setelah disetujui.
+                    </p>
                   </div>
+                )}
 
-                  <div className="space-y-2">
-                    <input
-                      type="text"
-                      required
-                      value={emailInput}
-                      onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="Username atau email (mis. ridwan)"
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={passwordInput}
-                      onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="Kata sandi (minimal 6 karakter)"
-                      autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
-                      className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
-                    />
-                  </div>
+                {cloudSchemaMissing && (
+                  <p className="text-[11.5px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-2.5 leading-snug">
+                    Jalankan file{' '}
+                    <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10.5px]">
+                      supabase_schema.sql
+                    </code>{' '}
+                    di SQL Editor Supabase Anda untuk mengaktifkan tabel &amp; persetujuan Admin.
+                  </p>
+                )}
 
+                {cloudSyncError && !cloudSchemaMissing && (
+                  <p className="text-[11.5px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-snug">
+                    Kendala sinkronisasi database: {cloudSyncError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
-                    type="submit"
-                    disabled={authLoading}
-                    className={`w-full min-h-[44px] px-4 py-2 text-xs sm:text-sm inline-flex items-center justify-center gap-2 ${theme.primaryBtn}`}
+                    type="button"
+                    disabled={isSyncingCloud}
+                    onClick={async () => {
+                      const res = await onManualSyncCloud();
+                      if (!res) return;
+                      if (res.syncError) {
+                        setAuthFeedback({
+                          ok: false,
+                          message: `Gagal memeriksa status: ${res.syncError}`,
+                        });
+                      } else if (res.approvalStatus === 'approved' && res.role === 'admin') {
+                        setAuthFeedback({
+                          ok: true,
+                          message: 'Akun Admin aktif! Panel Persetujuan Admin kini tersedia di atas.',
+                        });
+                      } else if (res.approvalStatus === 'approved') {
+                        setAuthFeedback({
+                          ok: true,
+                          message: 'Akun sudah disetujui dan tersinkronisasi dengan database.',
+                        });
+                      } else {
+                        setAuthFeedback({
+                          ok: true,
+                          message: 'Status akun masih menunggu persetujuan Admin.',
+                        });
+                      }
+                    }}
+                    className={`min-h-[42px] px-3 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${theme.secondaryBtn}`}
                   >
-                    {authLoading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : authTab === 'login' ? (
-                      <LogIn className="w-4 h-4" />
-                    ) : (
-                      <UserPlus className="w-4 h-4" />
-                    )}
+                    <RefreshCw
+                      className={`w-4 h-4 text-[#1E9E63] shrink-0 ${
+                        isSyncingCloud ? 'animate-spin' : ''
+                      }`}
+                    />
                     <span>
-                      {authTab === 'login' ? 'Masuk ke Akun' : 'Kirim Pendaftaran ke Admin'}
+                      {isSyncingCloud
+                        ? 'Memeriksa...'
+                        : isApprovedAccount
+                        ? 'Sinkronkan'
+                        : 'Cek Status'}
                     </span>
                   </button>
-                </form>
-              )}
 
-              {authFeedback && (
-                <div
-                  role="status"
-                  className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
-                    authFeedback.ok
-                      ? 'bg-[#E8F8F0] border-[#A7E3C6] text-[#14653D]'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}
-                >
-                  {authFeedback.ok ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{authFeedback.message}</span>
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={handleSignOut}
+                    className="min-h-[42px] px-3 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 text-rose-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" />
+                    <span>Keluar Akun</span>
+                  </button>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            ) : (
+              <form onSubmit={handleAuthSubmit} className="space-y-3">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[#E9F2F2] border border-[#D4E4E2]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('login');
+                      setAuthFeedback(null);
+                    }}
+                    className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
+                      authTab === 'login'
+                        ? 'bg-[#22A96B] text-white shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Masuk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('register');
+                      setAuthFeedback(null);
+                    }}
+                    className={`min-h-[34px] rounded-full text-xs font-extrabold transition-colors ${
+                      authTab === 'register'
+                        ? 'bg-[#22A96B] text-white shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Daftar Baru
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    required
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="Username atau email (mis. ridwan)"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Kata sandi (minimal 6 karakter)"
+                    autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
+                    className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className={`w-full min-h-[44px] px-4 py-2 text-xs sm:text-sm inline-flex items-center justify-center gap-2 ${theme.primaryBtn}`}
+                >
+                  {authLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : authTab === 'login' ? (
+                    <LogIn className="w-4 h-4" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" />
+                  )}
+                  <span>
+                    {authTab === 'login' ? 'Masuk ke Akun' : 'Kirim Pendaftaran ke Admin'}
+                  </span>
+                </button>
+              </form>
+            )}
+
+            {authFeedback && (
+              <div
+                role="status"
+                className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                  authFeedback.ok
+                    ? 'bg-[#E8F8F0] border-[#A7E3C6] text-[#14653D]'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {authFeedback.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{authFeedback.message}</span>
+              </div>
+            )}
+          </div>
 
           {/* Tipografi Mushaf */}
           <div className={`p-4 space-y-3.5 ${theme.card}`}>

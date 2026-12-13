@@ -1,5 +1,16 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
+interface VercelRequestLike {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+interface VercelResponseLike {
+  status: (code: number) => VercelResponseLike;
+  json: (body: unknown) => void;
+}
+
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
   'audio/ogg',
@@ -220,32 +231,47 @@ async function evaluateTasmiWithRetry(
   throw lastError;
 }
 
-export async function POST(request: Request): Promise<Response> {
+export default async function handler(
+  req: VercelRequestLike,
+  res: VercelResponseLike
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
   try {
-    const forwardedFor = request.headers.get('x-forwarded-for') || '';
-    const clientKey = forwardedFor.split(',')[0].trim() || 'unknown';
+    const rawForwarded = req.headers['x-forwarded-for'];
+    const forwardedStr = Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded || '';
+    const clientKey = forwardedStr.split(',')[0].trim() || 'unknown';
     if (isTasmiRateLimited(clientKey)) {
-      return Response.json(
-        {
-          error:
-            'Terlalu banyak permintaan evaluasi suara dalam 1 menit. Tunggu sebentar lalu coba lagi.',
-        },
-        { status: 429 }
-      );
+      res.status(429).json({
+        error:
+          'Terlalu banyak permintaan evaluasi suara dalam 1 menit. Tunggu sebentar lalu coba lagi.',
+      });
+      return;
     }
 
     const ai = getGeminiClient();
     if (!ai) {
-      return Response.json(
-        {
-          error:
-            'GEMINI_API_KEY belum terkonfigurasi di server. Tambahkan variabel GEMINI_API_KEY di pengaturan Environment Variables Vercel.',
-        },
-        { status: 503 }
-      );
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY belum terkonfigurasi di server. Tambahkan variabel GEMINI_API_KEY di Environment Variables Vercel lalu Redeploy.',
+      });
+      return;
     }
 
-    const body = (await request.json().catch(() => ({}))) as TasmiRequestBody;
+    let body: TasmiRequestBody = {};
+    if (typeof req.body === 'string') {
+      try {
+        body = JSON.parse(req.body) as TasmiRequestBody;
+      } catch {
+        body = {};
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      body = req.body as TasmiRequestBody;
+    }
+
     const {
       audioBase64,
       mimeType,
@@ -258,21 +284,17 @@ export async function POST(request: Request): Promise<Response> {
     } = body;
 
     if (!audioBase64 || typeof audioBase64 !== 'string' || audioBase64.length < 100) {
-      return Response.json(
-        {
-          error: 'Rekaman suara terlalu singkat atau kosong. Silakan rekam bacaan ayat dengan jelas.',
-        },
-        { status: 400 }
-      );
+      res.status(400).json({
+        error: 'Rekaman suara terlalu singkat atau kosong. Silakan rekam bacaan ayat dengan jelas.',
+      });
+      return;
     }
 
     if (audioBase64.length > 5_500_000) {
-      return Response.json(
-        {
-          error: 'Durasi rekaman terlalu panjang. Mohon baca satu ayat aktif saja.',
-        },
-        { status: 413 }
-      );
+      res.status(413).json({
+        error: 'Durasi rekaman terlalu panjang. Mohon baca satu ayat aktif saja.',
+      });
+      return;
     }
 
     if (
@@ -282,7 +304,8 @@ export async function POST(request: Request): Promise<Response> {
       expectedWords.length === 0 ||
       expectedWords.length > 120
     ) {
-      return Response.json({ error: 'Data target ayat tidak valid.' }, { status: 400 });
+      res.status(400).json({ error: 'Data target ayat tidak valid.' });
+      return;
     }
 
     const cleanWords = expectedWords
@@ -290,7 +313,8 @@ export async function POST(request: Request): Promise<Response> {
       .filter(Boolean);
 
     if (cleanWords.length === 0) {
-      return Response.json({ error: 'Daftar kata target ayat kosong.' }, { status: 400 });
+      res.status(400).json({ error: 'Daftar kata target ayat kosong.' });
+      return;
     }
 
     const cleanMime = normalizeAudioMimeType(mimeType);
@@ -313,30 +337,27 @@ export async function POST(request: Request): Promise<Response> {
       ageMode: safeAgeMode,
     });
 
-    return Response.json(result);
+    res.status(200).json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat menilai bacaan.';
     console.error('[/api/tasmi] Evaluation error:', message);
 
     if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')) {
-      return Response.json(
-        {
-          error: 'Kunci Gemini API tidak valid atau tidak memiliki izin. Periksa GEMINI_API_KEY di Vercel.',
-        },
-        { status: 403 }
-      );
+      res.status(403).json({
+        error: 'Kunci Gemini API tidak valid atau tidak memiliki izin. Periksa GEMINI_API_KEY di Vercel.',
+      });
+      return;
     }
 
     if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
-      return Response.json(
-        { error: 'Kuota evaluasi suara sedang penuh. Tunggu beberapa saat lalu coba lagi.' },
-        { status: 429 }
-      );
+      res.status(429).json({
+        error: 'Kuota evaluasi suara sedang penuh. Tunggu beberapa saat lalu coba lagi.',
+      });
+      return;
     }
 
-    return Response.json(
-      { error: 'Gagal menganalisis rekaman suara. Silakan coba rekam ulang dengan suara jelas.' },
-      { status: 500 }
-    );
+    res.status(500).json({
+      error: 'Gagal menganalisis rekaman suara. Silakan coba rekam ulang dengan suara jelas.',
+    });
   }
 }

@@ -69,6 +69,10 @@ export async function initSupabaseClient(): Promise<SupabaseClient | null> {
       return null;
     } catch {
       return null;
+    } finally {
+      if (!clientInstance) {
+        initPromise = null;
+      }
     }
   })();
 
