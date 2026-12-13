@@ -178,6 +178,7 @@ export type AccountApprovalStatus = 'guest' | 'pending' | 'approved' | 'rejected
 export interface CloudAuthUser {
   id: string;
   email: string;
+  displayName?: string;
 }
 
 export interface AdminUserRecord {

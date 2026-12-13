@@ -30,18 +30,24 @@ import {
   computeNextStreak,
   fetchLiveLeaderboard,
   fetchMutasyabihatBank,
+  formatAccountLabel,
   getCurrentAuthUser,
   getNormalizedDailyStats,
   getTodayDateString,
+  hasLocalProfileBucket,
   initSupabaseClient,
+  loadClaimedMissionsLocal,
   loadLevelProgressLocal,
   loadProfileLocal,
   loadSolvedMutasyabihatLocal,
   loadSrsQueueLocal,
   recordSrsMistake,
+  resetAllUserProgress,
+  saveClaimedMissionsLocal,
   saveProfile,
   saveSolvedMutasyabihatLocal,
   saveSrsQueue,
+  setActiveStorageScope,
   submitMabarChallengeScore,
   subscribeAuthUser,
   syncTwoWayWithCloud,
@@ -85,7 +91,6 @@ interface ActiveMurajaahSession {
 
 type ActiveSession = ActiveSurahSession | ActiveMurajaahSession | null;
 
-const CLAIMED_MISSIONS_KEY = 'hafidzqu_claimed_missions_v1';
 const WELCOME_SEEN_KEY = 'hafidzqu_welcome_seen_v1';
 
 function hasSeenWelcomeModal(): boolean {
@@ -104,37 +109,57 @@ function markWelcomeModalSeen(): void {
   }
 }
 
-function loadClaimedMissionsToday(): string[] {
-  try {
-    const raw = localStorage.getItem(CLAIMED_MISSIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { date?: string; ids?: string[] };
-    if (parsed.date === getTodayDateString() && Array.isArray(parsed.ids)) {
-      return parsed.ids;
-    }
-    return [];
-  } catch {
-    return [];
+const TAB_ORDER: NavTab[] = ['beranda', 'surah', 'mabar', 'pencapaian', 'profil'];
+
+function shouldIgnoreTabSwipeTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.closest(
+      'input, textarea, select, [role="dialog"], [aria-modal="true"], [data-no-swipe="true"]'
+    )
+  ) {
+    return true;
   }
+  let el: HTMLElement | null = target;
+  while (el && el !== document.body) {
+    const style = window.getComputedStyle(el);
+    if (style.position === 'fixed') {
+      return true;
+    }
+    if (
+      (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+      el.scrollWidth > el.clientWidth + 4
+    ) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
 }
 
 export default function App() {
-  const [profile, setProfile] = useState<UserProfile>(() => loadProfileLocal());
+  const [profile, setProfile] = useState<UserProfile>(() => loadProfileLocal(null));
   const [progressRecords, setProgressRecords] = useState<LevelProgressRecord[]>(() =>
-    loadLevelProgressLocal()
+    loadLevelProgressLocal(null)
   );
-  const [srsQueue, setSrsQueue] = useState<SrsMurajaahItem[]>(() => loadSrsQueueLocal());
+  const [srsQueue, setSrsQueue] = useState<SrsMurajaahItem[]>(() => loadSrsQueueLocal(null));
   const [mutasyabihatBank, setMutasyabihatBank] =
     useState<MutasyabihatChallenge[]>(MUTASYABIHAT_BANK);
   const [solvedMutasyabihat, setSolvedMutasyabihat] = useState<string[]>(() =>
-    loadSolvedMutasyabihatLocal()
+    loadSolvedMutasyabihatLocal(null)
   );
   const [cachedSurahs, setCachedSurahs] = useState<number[]>([]);
   const [claimedMissions, setClaimedMissions] = useState<string[]>(() =>
-    loadClaimedMissionsToday()
+    loadClaimedMissionsLocal(null)
   );
 
   const [activeTab, setActiveTab] = useState<NavTab>('beranda');
+  const [tabSlideDir, setTabSlideDir] = useState<'left' | 'right' | null>(null);
+  const swipeTouchRef = useRef<{
+    x: number;
+    y: number;
+    startedAt: number;
+  } | null>(null);
   const [mabarSubTab, setMabarSubTab] = useState<MabarSubTab>('murajaah');
   const [notifOpen, setNotifOpen] = useState(false);
   const [supabaseAvailable, setSupabaseAvailable] = useState(false);
@@ -187,45 +212,62 @@ export default function App() {
     }
   }, []);
 
+  const switchLocalScopeState = useCallback((user: CloudAuthUser | null) => {
+    if (profileSyncTimerRef.current !== null) {
+      window.clearTimeout(profileSyncTimerRef.current);
+      profileSyncTimerRef.current = null;
+    }
+    const scopeId = user ? user.id : null;
+    setActiveStorageScope(scopeId);
+    const fallbackName = user
+      ? user.displayName || formatAccountLabel(user.email) || 'Hafidz'
+      : undefined;
+    setProfile(loadProfileLocal(scopeId, fallbackName));
+    setProgressRecords(loadLevelProgressLocal(scopeId));
+    setSrsQueue(loadSrsQueueLocal(scopeId));
+    setSolvedMutasyabihat(loadSolvedMutasyabihatLocal(scopeId));
+    setClaimedMissions(loadClaimedMissionsLocal(scopeId));
+  }, []);
+
   const runTwoWayCloudSync = useCallback(async (user: CloudAuthUser) => {
     setIsSyncingCloud(true);
     try {
+      setActiveStorageScope(user.id);
+      const hasBucket = hasLocalProfileBucket(user.id);
+      const fallbackName = user.displayName || formatAccountLabel(user.email) || 'Hafidz';
       const localSnapshot = {
-        profile: loadProfileLocal(),
-        progressRecords: loadLevelProgressLocal(),
-        srsQueue: loadSrsQueueLocal(),
-        solvedMutasyabihat: loadSolvedMutasyabihatLocal(),
+        profile: loadProfileLocal(user.id, fallbackName),
+        progressRecords: loadLevelProgressLocal(user.id),
+        srsQueue: loadSrsQueueLocal(user.id),
+        solvedMutasyabihat: loadSolvedMutasyabihatLocal(user.id),
       };
-      const result = await syncTwoWayWithCloud(user.id, user.email, localSnapshot);
+      const result = await syncTwoWayWithCloud(user.id, user.email, localSnapshot, {
+        authDisplayName: user.displayName,
+        hasExistingLocalBucket: hasBucket,
+      });
       setCloudSchemaMissing(Boolean(result.schemaMissing));
       setCloudSyncError(result.syncError || null);
       setAccountStatus(result.approvalStatus);
       setAccountRole(result.role);
 
+      setProfile(result.profile);
+      setProgressRecords(result.progressRecords);
+      setSrsQueue(result.srsQueue);
+      setSolvedMutasyabihat(result.solvedMutasyabihat);
+
       if (result.approvalStatus === 'approved') {
-        setProfile(result.profile);
-        setProgressRecords(result.progressRecords);
-        setSrsQueue(result.srsQueue);
-        setSolvedMutasyabihat(result.solvedMutasyabihat);
         const syncedClaimed = result.profile.dailyStats?.claimedMissionIds;
-        if (Array.isArray(syncedClaimed) && syncedClaimed.length > 0) {
-          setClaimedMissions((prev) => {
-            const merged = Array.from(new Set([...prev, ...syncedClaimed]));
-            try {
-              localStorage.setItem(
-                CLAIMED_MISSIONS_KEY,
-                JSON.stringify({ date: getTodayDateString(), ids: merged })
-              );
-            } catch {
-              // Ignore storage quota
-            }
-            return merged;
-          });
+        if (Array.isArray(syncedClaimed)) {
+          const localClaimed = hasBucket ? loadClaimedMissionsLocal(user.id) : [];
+          const merged = Array.from(new Set([...localClaimed, ...syncedClaimed]));
+          setClaimedMissions(merged);
+          saveClaimedMissionsLocal(merged, user.id);
         }
         const lb = await fetchLiveLeaderboard(50);
         const rankIdx = lb.entries.findIndex((e) => e.userId === user.id);
         setLiveLeagueRank(rankIdx >= 0 ? rankIdx + 1 : null);
       } else {
+        setClaimedMissions(loadClaimedMissionsLocal(user.id));
         setLiveLeagueRank(null);
       }
       return {
@@ -256,30 +298,27 @@ export default function App() {
         if (currentUser) {
           markWelcomeModalSeen();
           setWelcomeDismissed(true);
+          switchLocalScopeState(currentUser);
           await runTwoWayCloudSync(currentUser);
         } else {
           setAccountStatus('guest');
           setAccountRole('member');
+          switchLocalScopeState(null);
         }
         unsubscribe = subscribeAuthUser((nextUser) => {
           setAuthUser(nextUser);
           if (nextUser) {
             markWelcomeModalSeen();
             setWelcomeDismissed(true);
+            switchLocalScopeState(nextUser);
             runTwoWayCloudSync(nextUser).catch(() => {});
           } else {
             setAccountStatus('guest');
             setAccountRole('member');
             setCloudSyncError(null);
             setLiveLeagueRank(null);
-            setProfile((prev) => {
-              const guestId = prev.id.startsWith('guest_')
-                ? prev.id
-                : `guest_${Math.random().toString(36).slice(2, 10)}`;
-              const next = { ...prev, id: guestId };
-              saveProfile(next, undefined, false);
-              return next;
-            });
+            // Restore Guest's own saved localStorage bucket (or clean default if Guest never played)
+            switchLocalScopeState(null);
           }
         });
       })
@@ -289,7 +328,7 @@ export default function App() {
       });
 
     return () => unsubscribe();
-  }, [runTwoWayCloudSync]);
+  }, [runTwoWayCloudSync, switchLocalScopeState]);
 
   const handleCloudWriteOutcome = useCallback(
     (res: { ok: boolean; error?: string; schemaMissing?: boolean }) => {
@@ -388,14 +427,7 @@ export default function App() {
       if (claimedMissions.includes(missionId)) return;
       const nextClaimed = [...claimedMissions, missionId];
       setClaimedMissions(nextClaimed);
-      try {
-        localStorage.setItem(
-          CLAIMED_MISSIONS_KEY,
-          JSON.stringify({ date: getTodayDateString(), ids: nextClaimed })
-        );
-      } catch {
-        // Ignore storage error
-      }
+      saveClaimedMissionsLocal(nextClaimed, authUser?.id ?? null);
       const daily = getNormalizedDailyStats(profile);
       updateProfile({
         stars: profile.stars + rewardStars,
@@ -406,8 +438,29 @@ export default function App() {
         },
       });
     },
-    [claimedMissions, profile, updateProfile]
+    [claimedMissions, profile, authUser?.id, updateProfile]
   );
+
+  const handleResetAllProgress = useCallback(async () => {
+    if (profileSyncTimerRef.current !== null) {
+      window.clearTimeout(profileSyncTimerRef.current);
+      profileSyncTimerRef.current = null;
+    }
+    const activeProfile =
+      authUser?.id && profile.id !== authUser.id ? { ...profile, id: authUser.id } : profile;
+    const res = await resetAllUserProgress(activeProfile, isApprovedAccount);
+    setProfile(res.resetProfile);
+    setProgressRecords([]);
+    setSrsQueue([]);
+    setSolvedMutasyabihat([]);
+    setClaimedMissions([]);
+    if (!res.ok && res.error) {
+      setCloudSyncError(res.error);
+    } else {
+      setCloudSyncError(null);
+    }
+    return { ok: res.ok, error: res.error };
+  }, [profile, authUser?.id, isApprovedAccount]);
 
   // Launch a Surah learning session (fetching from AlQuran.cloud or cache)
   const handleLaunchSurahSession = async (config: LaunchConfig) => {
@@ -696,12 +749,13 @@ export default function App() {
       });
 
       if (isCorrect) {
+        const scopeId = authUser?.id ?? null;
         setSolvedMutasyabihat((prev) => {
           if (prev.includes(challengeId)) return prev;
           const next = [...prev, challengeId];
-          saveSolvedMutasyabihatLocal(next);
+          saveSolvedMutasyabihatLocal(next, scopeId);
           saveProfile(
-            { ...loadProfileLocal(), id: targetUserId },
+            { ...loadProfileLocal(scopeId), id: targetUserId },
             next,
             isApprovedAccount
           )
@@ -984,8 +1038,74 @@ export default function App() {
         </div>
       </header>
 
-      {/* Responsive Fluid Main Content Canvas */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-3.5 md:pt-6 pb-24 md:pb-12">
+      {/* Responsive Fluid Main Content Canvas (Swipe Left/Right to switch main tabs) */}
+      <main
+        onTouchStart={(e) => {
+          if (
+            e.touches.length !== 1 ||
+            activeSession !== null ||
+            notifOpen ||
+            loadingSurah !== null ||
+            loadError !== null ||
+            (authCheckReady && !authUser && !welcomeDismissed)
+          ) {
+            swipeTouchRef.current = null;
+            return;
+          }
+          if (shouldIgnoreTabSwipeTarget(e.target)) {
+            swipeTouchRef.current = null;
+            return;
+          }
+          const touch = e.touches[0];
+          swipeTouchRef.current = {
+            x: touch.clientX,
+            y: touch.clientY,
+            startedAt: Date.now(),
+          };
+        }}
+        onTouchCancel={() => {
+          swipeTouchRef.current = null;
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeTouchRef.current;
+          swipeTouchRef.current = null;
+          if (!start || e.changedTouches.length !== 1) return;
+          const elapsed = Date.now() - start.startedAt;
+          if (elapsed > 650) return;
+          const touch = e.changedTouches[0];
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+          // Require clear horizontal gesture so vertical scrolling never triggers tab switch
+          if (Math.abs(dx) < 58 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
+
+          const currentIndex = TAB_ORDER.indexOf(activeTab);
+          if (currentIndex < 0) return;
+
+          if (dx < 0 && currentIndex < TAB_ORDER.length - 1) {
+            // Swipe left -> next tab to the right
+            setTabSlideDir('right');
+            setActiveTab(TAB_ORDER[currentIndex + 1]);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          } else if (dx > 0 && currentIndex > 0) {
+            // Swipe right -> previous tab to the left
+            setTabSlideDir('left');
+            setActiveTab(TAB_ORDER[currentIndex - 1]);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
+        }}
+        className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-3.5 md:pt-6 pb-24 md:pb-12 overflow-x-clip"
+      >
+        <div
+          key={activeTab}
+          onAnimationEnd={() => setTabSlideDir(null)}
+          className={
+            tabSlideDir === 'right'
+              ? 'animate-tab-from-right'
+              : tabSlideDir === 'left'
+              ? 'animate-tab-from-left'
+              : undefined
+          }
+        >
         {activeTab === 'beranda' && (
           <HomeDashboardView
             profile={profile}
@@ -1095,8 +1215,10 @@ export default function App() {
               if (!authUser) return null;
               return runTwoWayCloudSync(authUser);
             }}
+            onResetAllProgress={handleResetAllProgress}
           />
         )}
+        </div>
       </main>
 
       {/* Mobile-Only 5-Tab Bottom Navigation Bar */}
@@ -1243,15 +1365,12 @@ export default function App() {
       {authCheckReady && !authUser && !welcomeDismissed && !activeSession && (
         <WelcomeAuthModal
           supabaseAvailable={supabaseAvailable}
-          defaultDisplayName={profile.displayName}
+          defaultDisplayName=""
           onContinueAsGuest={() => {
             markWelcomeModalSeen();
             setWelcomeDismissed(true);
           }}
-          onAuthComplete={(displayName) => {
-            if (displayName) {
-              updateProfile({ displayName });
-            }
+          onAuthComplete={() => {
             markWelcomeModalSeen();
             setWelcomeDismissed(true);
           }}

@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   Loader2,
   LogIn,
+  MessageCircle,
   UserPlus,
 } from 'lucide-react';
 import { signInWithEmail, signUpWithEmail } from '../services/supabaseClient';
 import { getThemeClasses } from '../utils/themeTokens';
+import { buildAdminWhatsAppUrl, buildApprovalRequestMessage } from '../utils/adminContact';
 import islamicHeroBanner from '../assets/images/islamic_hero_clean_1797170905608.jpg';
 
 interface WelcomeAuthModalProps {
@@ -233,7 +235,7 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
               </div>
 
               {registeredDone ? (
-                <div className="space-y-3 pt-1">
+                <div className="space-y-2.5 pt-1">
                   {feedback && (
                     <div
                       role="status"
@@ -243,10 +245,21 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
                       <span>{feedback.message}</span>
                     </div>
                   )}
+                  <a
+                    href={buildAdminWhatsAppUrl(
+                      buildApprovalRequestMessage(emailInput.trim(), displayNameInput.trim())
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`w-full min-h-[46px] px-4 py-2.5 text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap ${theme.primaryBtn}`}
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>Konfirmasi ke Admin via WA</span>
+                  </a>
                   <button
                     type="button"
                     onClick={() => onAuthComplete(displayNameInput.trim() || undefined)}
-                    className={`w-full min-h-[46px] px-4 py-2.5 text-sm ${theme.primaryBtn}`}
+                    className={`w-full min-h-[44px] px-4 py-2 text-sm whitespace-nowrap ${theme.secondaryBtn}`}
                   >
                     Lanjut ke Beranda
                   </button>

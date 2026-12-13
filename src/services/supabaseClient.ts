@@ -79,12 +79,15 @@ export async function initSupabaseClient(): Promise<SupabaseClient | null> {
   return initPromise;
 }
 
-const STORAGE_KEYS = {
+const LEGACY_STORAGE_KEYS = {
   profile: 'hafidzqu_profile_v1',
   progress: 'hafidzqu_level_progress_v1',
   srs: 'hafidzqu_srs_murajaah_v1',
   mutasyabihatSolved: 'hafidzqu_mutasyabihat_solved_v1',
+  claimedMissions: 'hafidzqu_claimed_missions_v1',
 };
+
+const STORAGE_MIGRATED_KEY = 'hafidzqu_scoped_storage_v2';
 
 const SRS_LADDER: SrsIntervalDays[] = [1, 3, 7, 14];
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -99,6 +102,95 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value
   );
+}
+
+let activeStorageScope = 'guest';
+
+function resolveScopeName(scopeUserId?: string | null): string {
+  if (scopeUserId === undefined) return activeStorageScope;
+  return scopeUserId && isUuid(scopeUserId) ? `user_${scopeUserId}` : 'guest';
+}
+
+function getScopedKeys(scopeUserId?: string | null) {
+  const scope = resolveScopeName(scopeUserId);
+  return {
+    profile: `hafidzqu_${scope}_profile_v2`,
+    progress: `hafidzqu_${scope}_progress_v2`,
+    srs: `hafidzqu_${scope}_srs_v2`,
+    mutasyabihatSolved: `hafidzqu_${scope}_mutasyabihat_v2`,
+    claimedMissions: `hafidzqu_${scope}_claimed_missions_v2`,
+  };
+}
+
+let legacyMigrated = false;
+
+function ensureLegacyStorageMigrated(): void {
+  if (legacyMigrated) return;
+  legacyMigrated = true;
+  try {
+    if (localStorage.getItem(STORAGE_MIGRATED_KEY) === '1') return;
+
+    const rawProfile = localStorage.getItem(LEGACY_STORAGE_KEYS.profile);
+    if (rawProfile) {
+      let parsedId = '';
+      try {
+        const parsed = JSON.parse(rawProfile) as { id?: unknown };
+        parsedId = typeof parsed?.id === 'string' ? parsed.id : '';
+      } catch {
+        parsedId = '';
+      }
+      // Only migrate into guest bucket if the legacy data truly belonged to a guest;
+      // if it belonged to a logged-in UUID account, isolate it in that user's own bucket.
+      const targetUserId = isUuid(parsedId) ? parsedId : null;
+      const targetKeys = getScopedKeys(targetUserId);
+
+      if (!localStorage.getItem(targetKeys.profile)) {
+        localStorage.setItem(targetKeys.profile, rawProfile);
+      }
+      const rawProg = localStorage.getItem(LEGACY_STORAGE_KEYS.progress);
+      if (rawProg && !localStorage.getItem(targetKeys.progress)) {
+        localStorage.setItem(targetKeys.progress, rawProg);
+      }
+      const rawSrs = localStorage.getItem(LEGACY_STORAGE_KEYS.srs);
+      if (rawSrs && !localStorage.getItem(targetKeys.srs)) {
+        localStorage.setItem(targetKeys.srs, rawSrs);
+      }
+      const rawMut = localStorage.getItem(LEGACY_STORAGE_KEYS.mutasyabihatSolved);
+      if (rawMut && !localStorage.getItem(targetKeys.mutasyabihatSolved)) {
+        localStorage.setItem(targetKeys.mutasyabihatSolved, rawMut);
+      }
+      const rawClaimed = localStorage.getItem(LEGACY_STORAGE_KEYS.claimedMissions);
+      if (rawClaimed && !localStorage.getItem(targetKeys.claimedMissions)) {
+        localStorage.setItem(targetKeys.claimedMissions, rawClaimed);
+      }
+    }
+
+    // Clear old unscoped v1 keys so previous account data never leaks across accounts
+    Object.values(LEGACY_STORAGE_KEYS).forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // Ignore storage error
+      }
+    });
+    localStorage.setItem(STORAGE_MIGRATED_KEY, '1');
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
+export function setActiveStorageScope(userId?: string | null): void {
+  ensureLegacyStorageMigrated();
+  activeStorageScope = userId && isUuid(userId) ? `user_${userId}` : 'guest';
+}
+
+export function hasLocalProfileBucket(scopeUserId?: string | null): boolean {
+  ensureLegacyStorageMigrated();
+  try {
+    return Boolean(localStorage.getItem(getScopedKeys(scopeUserId).profile));
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeAvatarPreset(value: unknown): AvatarPresetId {
@@ -127,11 +219,11 @@ export function getTodayDateString(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function createDefaultProfile(): UserProfile {
+export function createDefaultProfile(overrides?: Partial<UserProfile>): UserProfile {
   const today = getTodayDateString();
   return {
     id: `guest_${Math.random().toString(36).slice(2, 10)}`,
-    displayName: 'Aisyah',
+    displayName: 'Sahabat HafidzQu',
     ageMode: 'dewasa',
     colorScheme: 'light',
     qari: 'ar.husary',
@@ -159,6 +251,7 @@ export function createDefaultProfile(): UserProfile {
       wordsMastered: 0,
       mutasyabihatSolved: 0,
     },
+    ...overrides,
   };
 }
 
@@ -275,13 +368,58 @@ export function computeNextStreak(profile: UserProfile): {
   return { streakDays: 1, lastActiveDate: today };
 }
 
-export function loadProfileLocal(): UserProfile {
+export function loadProfileLocal(
+  scopeUserId?: string | null,
+  fallbackDisplayName?: string
+): UserProfile {
+  ensureLegacyStorageMigrated();
+  const keys = getScopedKeys(scopeUserId);
+  const resolvedId =
+    scopeUserId && isUuid(scopeUserId)
+      ? scopeUserId
+      : `guest_${Math.random().toString(36).slice(2, 10)}`;
+  const defaults = createDefaultProfile({
+    id: resolvedId,
+    ...(fallbackDisplayName ? { displayName: fallbackDisplayName } : {}),
+  });
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.profile);
-    if (!raw) return createDefaultProfile();
-    return { ...createDefaultProfile(), ...JSON.parse(raw) };
+    const raw = localStorage.getItem(keys.profile);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return {
+      ...defaults,
+      ...parsed,
+      id: scopeUserId && isUuid(scopeUserId) ? scopeUserId : parsed.id || defaults.id,
+    };
   } catch {
-    return createDefaultProfile();
+    return defaults;
+  }
+}
+
+export function loadClaimedMissionsLocal(scopeUserId?: string | null): string[] {
+  ensureLegacyStorageMigrated();
+  try {
+    const raw = localStorage.getItem(getScopedKeys(scopeUserId).claimedMissions);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { date?: string; ids?: string[] };
+    if (parsed.date === getTodayDateString() && Array.isArray(parsed.ids)) {
+      return parsed.ids;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveClaimedMissionsLocal(ids: string[], scopeUserId?: string | null): void {
+  ensureLegacyStorageMigrated();
+  try {
+    localStorage.setItem(
+      getScopedKeys(scopeUserId).claimedMissions,
+      JSON.stringify({ date: getTodayDateString(), ids })
+    );
+  } catch {
+    // Ignore storage quota
   }
 }
 
@@ -296,8 +434,10 @@ export async function saveProfile(
   solvedMutasyabihat?: string[],
   allowCloudWrite = false
 ): Promise<CloudWriteResult> {
+  ensureLegacyStorageMigrated();
+  const scopeUserId = isUuid(profile.id) ? profile.id : null;
   try {
-    localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
+    localStorage.setItem(getScopedKeys(scopeUserId).profile, JSON.stringify(profile));
   } catch {
     // Ignore localStorage quota
   }
@@ -437,9 +577,10 @@ export function normalizeLevelProgressRecords(raw: unknown): LevelProgressRecord
   return results;
 }
 
-export function loadLevelProgressLocal(): LevelProgressRecord[] {
+export function loadLevelProgressLocal(scopeUserId?: string | null): LevelProgressRecord[] {
+  ensureLegacyStorageMigrated();
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.progress);
+    const raw = localStorage.getItem(getScopedKeys(scopeUserId).progress);
     if (!raw) return [];
     return normalizeLevelProgressRecords(JSON.parse(raw));
   } catch {
@@ -447,9 +588,13 @@ export function loadLevelProgressLocal(): LevelProgressRecord[] {
   }
 }
 
-export function saveLevelProgressLocal(records: LevelProgressRecord[]): void {
+export function saveLevelProgressLocal(
+  records: LevelProgressRecord[],
+  scopeUserId?: string | null
+): void {
+  ensureLegacyStorageMigrated();
   try {
-    localStorage.setItem(STORAGE_KEYS.progress, JSON.stringify(records));
+    localStorage.setItem(getScopedKeys(scopeUserId).progress, JSON.stringify(records));
   } catch {
     // Ignore storage error
   }
@@ -461,7 +606,8 @@ export async function upsertLevelProgress(
   updatedRecord: LevelProgressRecord,
   allowCloudWrite = false
 ): Promise<CloudWriteResult> {
-  saveLevelProgressLocal(records);
+  const scopeUserId = isUuid(userId) ? userId : null;
+  saveLevelProgressLocal(records, scopeUserId);
 
   const sb = getSupabaseClient();
   if (!allowCloudWrite || !sb || !isUuid(userId)) return { ok: true };
@@ -499,9 +645,10 @@ export async function upsertLevelProgress(
   }
 }
 
-export function loadSrsQueueLocal(): SrsMurajaahItem[] {
+export function loadSrsQueueLocal(scopeUserId?: string | null): SrsMurajaahItem[] {
+  ensureLegacyStorageMigrated();
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.srs);
+    const raw = localStorage.getItem(getScopedKeys(scopeUserId).srs);
     return raw ? (JSON.parse(raw) as SrsMurajaahItem[]) : [];
   } catch {
     return [];
@@ -515,8 +662,10 @@ export async function saveSrsQueue(
   removedItemId?: string,
   allowCloudWrite = false
 ): Promise<CloudWriteResult> {
+  ensureLegacyStorageMigrated();
+  const scopeUserId = isUuid(userId) ? userId : null;
   try {
-    localStorage.setItem(STORAGE_KEYS.srs, JSON.stringify(queue));
+    localStorage.setItem(getScopedKeys(scopeUserId).srs, JSON.stringify(queue));
   } catch {
     // Ignore storage error
   }
@@ -665,18 +814,23 @@ export function advanceSrsItem(
   return { nextQueue, changedItem };
 }
 
-export function loadSolvedMutasyabihatLocal(): string[] {
+export function loadSolvedMutasyabihatLocal(scopeUserId?: string | null): string[] {
+  ensureLegacyStorageMigrated();
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.mutasyabihatSolved);
+    const raw = localStorage.getItem(getScopedKeys(scopeUserId).mutasyabihatSolved);
     return raw ? (JSON.parse(raw) as string[]) : [];
   } catch {
     return [];
   }
 }
 
-export function saveSolvedMutasyabihatLocal(ids: string[]): void {
+export function saveSolvedMutasyabihatLocal(
+  ids: string[],
+  scopeUserId?: string | null
+): void {
+  ensureLegacyStorageMigrated();
   try {
-    localStorage.setItem(STORAGE_KEYS.mutasyabihatSolved, JSON.stringify(ids));
+    localStorage.setItem(getScopedKeys(scopeUserId).mutasyabihatSolved, JSON.stringify(ids));
   } catch {
     // Ignore storage error
   }
@@ -690,6 +844,11 @@ export async function fetchMutasyabihatBank(): Promise<MutasyabihatChallenge[]> 
 // SUPABASE AUTH HELPERS
 // =========================================================================
 
+function extractAuthDisplayName(meta: Record<string, unknown> | undefined): string | undefined {
+  const raw = typeof meta?.display_name === 'string' ? meta.display_name.trim() : '';
+  return raw ? raw.slice(0, 40) : undefined;
+}
+
 export async function getCurrentAuthUser(): Promise<CloudAuthUser | null> {
   const sb = await initSupabaseClient();
   if (!sb) return null;
@@ -699,6 +858,7 @@ export async function getCurrentAuthUser(): Promise<CloudAuthUser | null> {
     return {
       id: data.user.id,
       email: data.user.email || '',
+      displayName: extractAuthDisplayName(data.user.user_metadata as Record<string, unknown>),
     };
   } catch {
     return null;
@@ -712,7 +872,13 @@ export function subscribeAuthUser(
   if (!sb) return () => {};
   const { data } = sb.auth.onAuthStateChange((_event, session) => {
     const nextUser = session?.user
-      ? { id: session.user.id, email: session.user.email || '' }
+      ? {
+          id: session.user.id,
+          email: session.user.email || '',
+          displayName: extractAuthDisplayName(
+            session.user.user_metadata as Record<string, unknown>
+          ),
+        }
       : null;
     // Defer outside Supabase Auth lock callback to avoid query contention/deadlock
     window.setTimeout(() => {
@@ -805,7 +971,11 @@ export async function signInWithEmail(
 
   return {
     ok: true,
-    user: { id: data.user.id, email: data.user.email || normalized.email },
+    user: {
+      id: data.user.id,
+      email: data.user.email || normalized.email,
+      displayName: extractAuthDisplayName(data.user.user_metadata as Record<string, unknown>),
+    },
   };
 }
 
@@ -861,7 +1031,13 @@ export async function signUpWithEmail(
   if (data.user) {
     return {
       ok: true,
-      user: { id: data.user.id, email: data.user.email || normalized.email },
+      user: {
+        id: data.user.id,
+        email: data.user.email || normalized.email,
+        displayName:
+          displayName.trim().slice(0, 40) ||
+          extractAuthDisplayName(data.user.user_metadata as Record<string, unknown>),
+      },
     };
   }
 
@@ -919,12 +1095,16 @@ export async function syncTwoWayWithCloud(
     progressRecords: LevelProgressRecord[];
     srsQueue: SrsMurajaahItem[];
     solvedMutasyabihat: string[];
+  },
+  options?: {
+    authDisplayName?: string;
+    hasExistingLocalBucket?: boolean;
   }
 ): Promise<CloudSyncResult> {
   const existing = inFlightSyncByUser.get(userId);
   if (existing) return existing;
 
-  const task = runSyncTwoWayWithCloudInternal(userId, userEmail, localState).finally(() => {
+  const task = runSyncTwoWayWithCloudInternal(userId, userEmail, localState, options).finally(() => {
     inFlightSyncByUser.delete(userId);
   });
   inFlightSyncByUser.set(userId, task);
@@ -939,10 +1119,16 @@ async function runSyncTwoWayWithCloudInternal(
     progressRecords: LevelProgressRecord[];
     srsQueue: SrsMurajaahItem[];
     solvedMutasyabihat: string[];
+  },
+  options?: {
+    authDisplayName?: string;
+    hasExistingLocalBucket?: boolean;
   }
 ): Promise<CloudSyncResult> {
   const sb = await initSupabaseClient();
   const baseProfile: UserProfile = { ...localState.profile, id: userId };
+  const hasExistingLocalBucket = Boolean(options?.hasExistingLocalBucket);
+  const authDisplayName = options?.authDisplayName?.trim().slice(0, 40) || '';
 
   if (!sb || !isUuid(userId)) {
     return {
@@ -987,14 +1173,18 @@ async function runSyncTwoWayWithCloudInternal(
 
     // First-time registration: safely ensure profile row exists without duplicate-key race
     if (!profileRes.data) {
-      const safeName = (localState.profile.displayName || 'Hafidz').trim().slice(0, 40) || 'Hafidz';
+      const safeName =
+        authDisplayName ||
+        (hasExistingLocalBucket ? (localState.profile.displayName || '').trim() : '') ||
+        formatAccountLabel(userEmail) ||
+        'Hafidz';
       const upsertRes = await sb
         .from('profiles')
         .upsert(
           {
             id: userId,
             email: userEmail.trim().toLowerCase(),
-            display_name: safeName,
+            display_name: safeName.slice(0, 40),
           },
           { onConflict: 'id', ignoreDuplicates: true }
         );
@@ -1051,13 +1241,25 @@ async function runSyncTwoWayWithCloudInternal(
         ? 'rejected'
         : 'pending';
 
-    // If account is NOT approved yet, keep progress strictly local on device (no cloud DB writes)
+    // If account is NOT approved yet, keep progress strictly isolated to this user's own local bucket (no cloud DB writes)
     if (rawApproval !== 'approved') {
+      const cloudPendingName = String(cloudProfileRow?.display_name || '').trim();
+      const pendingProfile: UserProfile = {
+        ...baseProfile,
+        id: userId,
+        displayName:
+          cloudPendingName ||
+          authDisplayName ||
+          baseProfile.displayName ||
+          formatAccountLabel(userEmail) ||
+          'Hafidz',
+      };
+      await saveProfile(pendingProfile, undefined, false);
       return {
         synced: false,
         approvalStatus: rawApproval,
         role: rawRole,
-        profile: localState.profile,
+        profile: pendingProfile,
         progressRecords: localState.progressRecords,
         srsQueue: localState.srsQueue,
         solvedMutasyabihat: localState.solvedMutasyabihat,
@@ -1082,12 +1284,12 @@ async function runSyncTwoWayWithCloudInternal(
       };
     }
 
-    const isSameExistingAccount = localState.profile.id === userId;
-    const defaults = createDefaultProfile();
+    const isSameExistingAccount = hasExistingLocalBucket && localState.profile.id === userId;
+    const defaults = createDefaultProfile({ id: userId });
 
-    // Merge profile (prefer richer progress so guest progress isn't lost on first login)
+    // Merge profile strictly within THIS account's own cloud + own local bucket (never another account/guest)
     let mergedProfile: UserProfile;
-    let mergedSolved: string[] = [...localState.solvedMutasyabihat];
+    let mergedSolved: string[] = isSameExistingAccount ? [...localState.solvedMutasyabihat] : [];
 
     if (cloudProfileRow) {
       const cloudXp = Math.max(0, Number(cloudProfileRow.xp) || 0);
@@ -1097,7 +1299,9 @@ async function runSyncTwoWayWithCloudInternal(
       const cloudSolved = Array.isArray(cloudProfileRow.solved_mutasyabihat)
         ? (cloudProfileRow.solved_mutasyabihat as string[]).filter((s) => typeof s === 'string')
         : [];
-      mergedSolved = Array.from(new Set([...cloudSolved, ...localState.solvedMutasyabihat]));
+      mergedSolved = isSameExistingAccount
+        ? Array.from(new Set([...cloudSolved, ...localState.solvedMutasyabihat]))
+        : cloudSolved;
 
       const localDaily = getNormalizedDailyStats(baseProfile);
       const rawCloudDaily =
@@ -1121,56 +1325,63 @@ async function runSyncTwoWayWithCloudInternal(
       const cloudIsPlaceholder = defaultPlaceholderNames.has(cloudName.toLowerCase());
       const localIsPlaceholder = defaultPlaceholderNames.has(localName.toLowerCase());
 
-      let resolvedDisplayName = localName || cloudName || 'Hafidz';
-      if (!isSameExistingAccount) {
-        // Fresh sign-in on another device: prefer cloud name unless cloud is still default placeholder and local is customized
-        if (cloudName && (!cloudIsPlaceholder || localIsPlaceholder)) {
-          resolvedDisplayName = cloudName;
-        }
-      } else {
-        // Same device re-sync: keep local customized name, or adopt non-placeholder cloud name if local is still default
+      let resolvedDisplayName =
+        cloudName || authDisplayName || formatAccountLabel(userEmail) || 'Hafidz';
+      if (isSameExistingAccount) {
+        resolvedDisplayName = localName || cloudName || 'Hafidz';
         if (localIsPlaceholder && cloudName && !cloudIsPlaceholder) {
           resolvedDisplayName = cloudName;
         }
+      } else if (cloudIsPlaceholder && authDisplayName) {
+        resolvedDisplayName = authDisplayName;
       }
 
-      const mergedClaimedMissions = Array.from(
-        new Set([
-          ...(cloudDaily.claimedMissionIds || []),
-          ...(localDaily.claimedMissionIds || []),
-        ])
-      );
-      const mergedActiveDates = sanitizeActiveDates([
-        ...(cloudDaily.activeDates || []),
-        ...(localDaily.activeDates || []),
-      ]);
-      const mergedLastSession =
-        cloudDaily.lastSession && localDaily.lastSession
+      const mergedClaimedMissions = isSameExistingAccount
+        ? Array.from(
+            new Set([
+              ...(cloudDaily.claimedMissionIds || []),
+              ...(localDaily.claimedMissionIds || []),
+            ])
+          )
+        : cloudDaily.claimedMissionIds || [];
+      const mergedActiveDates = isSameExistingAccount
+        ? sanitizeActiveDates([
+            ...(cloudDaily.activeDates || []),
+            ...(localDaily.activeDates || []),
+          ])
+        : sanitizeActiveDates(cloudDaily.activeDates || []);
+      const mergedLastSession = isSameExistingAccount
+        ? cloudDaily.lastSession && localDaily.lastSession
           ? cloudDaily.lastSession.updatedAt >= localDaily.lastSession.updatedAt
             ? cloudDaily.lastSession
             : localDaily.lastSession
-          : cloudDaily.lastSession || localDaily.lastSession;
+          : cloudDaily.lastSession || localDaily.lastSession
+        : cloudDaily.lastSession;
       const mergedDailyTarget = isSameExistingAccount
         ? localDaily.dailyTargetAyahs ?? cloudDaily.dailyTargetAyahs ?? 5
-        : cloudDaily.dailyTargetAyahs ?? localDaily.dailyTargetAyahs ?? 5;
+        : cloudDaily.dailyTargetAyahs ?? 5;
       const mergedWeeklyTargetDays = isSameExistingAccount
         ? localDaily.weeklyTargetDays ?? cloudDaily.weeklyTargetDays ?? 7
-        : cloudDaily.weeklyTargetDays ?? localDaily.weeklyTargetDays ?? 7;
+        : cloudDaily.weeklyTargetDays ?? 7;
       const mergedTargetSurah = isSameExistingAccount
         ? localDaily.targetSurahNumber ?? cloudDaily.targetSurahNumber
-        : cloudDaily.targetSurahNumber ?? localDaily.targetSurahNumber;
+        : cloudDaily.targetSurahNumber;
+
+      const resolvedPhoto = isSameExistingAccount
+        ? sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url) ??
+          sanitizeAvatarPhoto(baseProfile.avatarPhotoUrl)
+        : sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url);
 
       mergedProfile = {
         ...defaults,
-        ...baseProfile,
+        ...(isSameExistingAccount ? baseProfile : {}),
         id: userId,
         displayName: resolvedDisplayName,
         avatarPresetId: sanitizeAvatarPreset(
-          cloudProfileRow.avatar_preset_id ?? baseProfile.avatarPresetId
+          cloudProfileRow.avatar_preset_id ??
+            (isSameExistingAccount ? baseProfile.avatarPresetId : 'ikhwan_peci')
         ),
-        avatarPhotoUrl:
-          sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url) ??
-          sanitizeAvatarPhoto(baseProfile.avatarPhotoUrl),
+        avatarPhotoUrl: resolvedPhoto,
         ageMode:
           cloudProfileRow.age_mode === 'anak' ||
           cloudProfileRow.age_mode === 'remaja' ||
@@ -1195,37 +1406,39 @@ async function runSyncTwoWayWithCloudInternal(
           typeof cloudProfileRow.sound_enabled === 'boolean'
             ? cloudProfileRow.sound_enabled
             : baseProfile.soundEnabled,
-        streakDays: Math.max(cloudStreak, baseProfile.streakDays),
-        lastActiveDate:
-          String(cloudProfileRow.last_active_date || '') > (baseProfile.lastActiveDate || '')
+        streakDays: isSameExistingAccount
+          ? Math.max(cloudStreak, baseProfile.streakDays)
+          : cloudStreak,
+        lastActiveDate: isSameExistingAccount
+          ? String(cloudProfileRow.last_active_date || '') > (baseProfile.lastActiveDate || '')
             ? String(cloudProfileRow.last_active_date)
-            : baseProfile.lastActiveDate,
-        xp: Math.max(cloudXp, baseProfile.xp),
-        stars: Math.max(cloudStars, baseProfile.stars),
-        wordsMastered: Math.max(cloudWords, baseProfile.wordsMastered),
-        totalAttempts: Math.max(
-          Number(cloudProfileRow.total_attempts) || 0,
-          baseProfile.totalAttempts
-        ),
-        correctAttempts: Math.max(
-          Number(cloudProfileRow.correct_attempts) || 0,
-          baseProfile.correctAttempts
-        ),
+            : baseProfile.lastActiveDate
+          : String(cloudProfileRow.last_active_date || getTodayDateString()),
+        xp: isSameExistingAccount ? Math.max(cloudXp, baseProfile.xp) : cloudXp,
+        stars: isSameExistingAccount ? Math.max(cloudStars, baseProfile.stars) : cloudStars,
+        wordsMastered: isSameExistingAccount
+          ? Math.max(cloudWords, baseProfile.wordsMastered)
+          : cloudWords,
+        totalAttempts: isSameExistingAccount
+          ? Math.max(Number(cloudProfileRow.total_attempts) || 0, baseProfile.totalAttempts)
+          : Math.max(0, Number(cloudProfileRow.total_attempts) || 0),
+        correctAttempts: isSameExistingAccount
+          ? Math.max(Number(cloudProfileRow.correct_attempts) || 0, baseProfile.correctAttempts)
+          : Math.max(0, Number(cloudProfileRow.correct_attempts) || 0),
         dailyStats: {
           date: getTodayDateString(),
-          sessionsCompleted: Math.max(
-            cloudDaily.sessionsCompleted,
-            localDaily.sessionsCompleted
-          ),
-          ayahsCompleted: Math.max(
-            cloudDaily.ayahsCompleted || 0,
-            localDaily.ayahsCompleted || 0
-          ),
-          wordsMastered: Math.max(cloudDaily.wordsMastered, localDaily.wordsMastered),
-          mutasyabihatSolved: Math.max(
-            cloudDaily.mutasyabihatSolved,
-            localDaily.mutasyabihatSolved
-          ),
+          sessionsCompleted: isSameExistingAccount
+            ? Math.max(cloudDaily.sessionsCompleted, localDaily.sessionsCompleted)
+            : cloudDaily.sessionsCompleted,
+          ayahsCompleted: isSameExistingAccount
+            ? Math.max(cloudDaily.ayahsCompleted || 0, localDaily.ayahsCompleted || 0)
+            : cloudDaily.ayahsCompleted || 0,
+          wordsMastered: isSameExistingAccount
+            ? Math.max(cloudDaily.wordsMastered, localDaily.wordsMastered)
+            : cloudDaily.wordsMastered,
+          mutasyabihatSolved: isSameExistingAccount
+            ? Math.max(cloudDaily.mutasyabihatSolved, localDaily.mutasyabihatSolved)
+            : cloudDaily.mutasyabihatSolved,
           claimedMissionIds: mergedClaimedMissions,
           dailyTargetAyahs: mergedDailyTarget,
           weeklyTargetDays: mergedWeeklyTargetDays,
@@ -1257,8 +1470,11 @@ async function runSyncTwoWayWithCloudInternal(
       : [];
 
     const normalizedCloudProgress = normalizeLevelProgressRecords(cloudProgressRaw);
+    const progressSource = isSameExistingAccount
+      ? [...normalizedCloudProgress, ...localState.progressRecords]
+      : normalizedCloudProgress;
     const progressMap = new Map<string, LevelProgressRecord>();
-    for (const rec of [...normalizedCloudProgress, ...localState.progressRecords]) {
+    for (const rec of progressSource) {
       const key = `${rec.surahNumber}:${rec.mode}:${rec.difficulty}`;
       const existing = progressMap.get(key);
       if (!existing) {
@@ -1320,8 +1536,9 @@ async function runSyncTwoWayWithCloudInternal(
         })
       : [];
 
+    const srsSource = isSameExistingAccount ? [...cloudSrs, ...localState.srsQueue] : cloudSrs;
     const srsMap = new Map<string, SrsMurajaahItem>();
-    for (const item of [...cloudSrs, ...localState.srsQueue]) {
+    for (const item of srsSource) {
       const existing = srsMap.get(item.id);
       if (!existing || item.lastReviewedAt >= existing.lastReviewedAt) {
         srsMap.set(item.id, item);
@@ -1329,12 +1546,12 @@ async function runSyncTwoWayWithCloudInternal(
     }
     const mergedSrs = Array.from(srsMap.values());
 
-    // Persist merged state locally and push back up (approved accounts only)
+    // Persist merged state strictly inside THIS user's local bucket and push back up (approved accounts only)
     const profileWrite = await saveProfile(mergedProfile, mergedSolved, true);
-    saveLevelProgressLocal(mergedProgress);
-    saveSolvedMutasyabihatLocal(mergedSolved);
+    saveLevelProgressLocal(mergedProgress, userId);
+    saveSolvedMutasyabihatLocal(mergedSolved, userId);
     try {
-      localStorage.setItem(STORAGE_KEYS.srs, JSON.stringify(mergedSrs));
+      localStorage.setItem(getScopedKeys(userId).srs, JSON.stringify(mergedSrs));
     } catch {
       // Ignore quota
     }
@@ -1778,3 +1995,78 @@ export async function submitMabarChallengeScore(params: {
     return { ok: false, error: 'Gagal mengirim skor tantangan.' };
   }
 }
+
+export async function resetAllUserProgress(
+  currentProfile: UserProfile,
+  allowCloudWrite = false
+): Promise<{
+  ok: boolean;
+  resetProfile: UserProfile;
+  error?: string;
+}> {
+  const today = getTodayDateString();
+  const prevDaily = getNormalizedDailyStats(currentProfile);
+  const resetProfile: UserProfile = {
+    ...currentProfile,
+    streakDays: 1,
+    lastActiveDate: today,
+    xp: 0,
+    stars: 0,
+    wordsMastered: 0,
+    totalAttempts: 0,
+    correctAttempts: 0,
+    dailyStats: {
+      date: today,
+      sessionsCompleted: 0,
+      ayahsCompleted: 0,
+      wordsMastered: 0,
+      mutasyabihatSolved: 0,
+      claimedMissionIds: [],
+      dailyTargetAyahs: prevDaily.dailyTargetAyahs ?? 5,
+      weeklyTargetDays: prevDaily.weeklyTargetDays ?? 7,
+      targetSurahNumber: undefined,
+      activeDates: [],
+      lastSession: undefined,
+    },
+  };
+
+  const scopeUserId = isUuid(resetProfile.id) ? resetProfile.id : null;
+  saveLevelProgressLocal([], scopeUserId);
+  saveSolvedMutasyabihatLocal([], scopeUserId);
+  saveClaimedMissionsLocal([], scopeUserId);
+  try {
+    localStorage.setItem(getScopedKeys(scopeUserId).srs, JSON.stringify([]));
+  } catch {
+    // Ignore storage error
+  }
+
+  const profileWrite = await saveProfile(resetProfile, [], allowCloudWrite);
+
+  const sb = getSupabaseClient();
+  if (!allowCloudWrite || !sb || !isUuid(resetProfile.id)) {
+    return { ok: true, resetProfile };
+  }
+
+  try {
+    const [progDel, srsDel] = await Promise.all([
+      sb.from('level_progress').delete().eq('user_id', resetProfile.id),
+      sb.from('srs_murajaah').delete().eq('user_id', resetProfile.id),
+    ]);
+    const errors: string[] = [];
+    if (profileWrite.error) errors.push(profileWrite.error);
+    if (progDel.error) errors.push(`level_progress: ${progDel.error.message}`);
+    if (srsDel.error) errors.push(`srs_murajaah: ${srsDel.error.message}`);
+
+    if (errors.length > 0) {
+      return { ok: false, resetProfile, error: errors.join(' | ') };
+    }
+    return { ok: true, resetProfile };
+  } catch (err) {
+    return {
+      ok: false,
+      resetProfile,
+      error: err instanceof Error ? err.message : 'Gagal mereset progres di cloud.',
+    };
+  }
+}
+

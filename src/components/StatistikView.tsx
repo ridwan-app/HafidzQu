@@ -9,7 +9,9 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageCircle,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Unlock,
   UserCheck,
@@ -37,7 +39,11 @@ import {
   updateUserRole,
 } from '../services/supabaseClient';
 import { PlayerAvatar, PlayerAvatarEditor } from './PlayerAvatar';
-import { PWAInstallButton } from './PWAInstallButton';
+import {
+  buildAdminWhatsAppUrl,
+  buildApprovalRequestMessage,
+  buildGeneralSupportMessage,
+} from '../utils/adminContact';
 import islamicHeroBanner from '../assets/images/islamic_hero_clean_1797170905608.jpg';
 
 interface StatistikViewProps {
@@ -56,6 +62,7 @@ interface StatistikViewProps {
     role: 'member' | 'admin';
     syncError?: string;
   } | null>;
+  onResetAllProgress: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 type AdminFilterTab = 'pending' | 'approved' | 'rejected';
@@ -72,16 +79,25 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
   cloudSyncError,
   onUpdateProfile,
   onManualSyncCloud,
+  onResetAllProgress,
 }) => {
   const theme = getThemeClasses();
   const arabicFontClass = getArabicFontClass(profile.arabicFontFamily);
 
   // Supabase Auth form state
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [registerNameInput, setRegisterNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authFeedback, setAuthFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
@@ -208,12 +224,13 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
         const res = await signUpWithEmail(
           emailInput,
           passwordInput,
-          profile.displayName || 'Hafidz'
+          registerNameInput.trim()
         );
         if (!res.ok) {
           setAuthFeedback({ ok: false, message: res.error || 'Gagal mendaftar.' });
         } else if (res.needsEmailConfirm) {
           setPasswordInput('');
+          setRegisterNameInput('');
           setAuthFeedback({
             ok: true,
             message:
@@ -221,6 +238,7 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
           });
         } else {
           setPasswordInput('');
+          setRegisterNameInput('');
           setAuthFeedback({
             ok: true,
             message:
@@ -233,17 +251,43 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
     }
   };
 
-  const handleSignOut = async () => {
+  const handleConfirmSignOut = async () => {
     setAuthLoading(true);
     setAuthFeedback(null);
     try {
       await signOutSupabase();
+      setConfirmSignOutOpen(false);
       setAuthFeedback({
         ok: true,
-        message: 'Anda keluar ke mode tamu. Progres lokal tetap aman di perangkat ini.',
+        message: 'Anda telah keluar akun. Tampilan kembali ke data Mode Tamu perangkat ini.',
       });
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleConfirmResetProgress = async () => {
+    setResetLoading(true);
+    setResetFeedback(null);
+    try {
+      const res = await onResetAllProgress();
+      setConfirmResetOpen(false);
+      if (res.ok) {
+        setResetFeedback({
+          ok: true,
+          message:
+            'Semua progres, XP, bintang, surah, dan target harian berhasil direset ke 0.',
+        });
+      } else {
+        setResetFeedback({
+          ok: false,
+          message:
+            res.error ||
+            'Progres lokal direset, namun sinkronisasi reset ke cloud menemui kendala.',
+        });
+      }
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -614,7 +658,7 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
                     <CheckCircle2 className="w-5 h-5 text-[#1E9E63] shrink-0" />
                   </div>
                 ) : accountStatus === 'rejected' ? (
-                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1">
+                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-2">
                     <p className="text-xs font-black text-rose-800 flex items-center gap-1.5">
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       <span>Pendaftaran Belum Disetujui Admin</span>
@@ -623,18 +667,48 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
                       Akun <strong>{formatAccountLabel(authUser.email)}</strong> belum disetujui. Anda masih dapat
                       berlatih Juz 30 dalam mode tamu (tersimpan di perangkat).
                     </p>
+                    <a
+                      href={buildAdminWhatsAppUrl(
+                        buildApprovalRequestMessage(
+                          formatAccountLabel(authUser.email),
+                          profile.displayName
+                        )
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-rose-100/70 border border-rose-300 text-rose-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Hubungi Admin via WhatsApp</span>
+                    </a>
                   </div>
                 ) : (
-                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
-                    <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>Menunggu Persetujuan Admin</span>
-                    </p>
-                    <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
-                      Pendaftaran untuk <strong>{formatAccountLabel(authUser.email)}</strong> sudah diterima. Selama
-                      menunggu persetujuan, progres tersimpan lokal di perangkat dan fitur cloud
-                      (Tasmi&apos; AI, Mabar, 30 Juz) akan terbuka otomatis setelah disetujui.
-                    </p>
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-2.5">
+                    <div className="space-y-1">
+                      <p className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Menunggu Persetujuan Admin</span>
+                      </p>
+                      <p className="text-[11px] font-semibold text-amber-900 leading-relaxed">
+                        Pendaftaran untuk <strong>{formatAccountLabel(authUser.email)}</strong> sudah diterima. Selama
+                        menunggu persetujuan, progres tersimpan lokal di perangkat dan fitur cloud
+                        (Tasmi&apos; AI, Mabar, 30 Juz) akan terbuka otomatis setelah disetujui.
+                      </p>
+                    </div>
+                    <a
+                      href={buildAdminWhatsAppUrl(
+                        buildApprovalRequestMessage(
+                          formatAccountLabel(authUser.email),
+                          profile.displayName
+                        )
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1E9E63] hover:bg-[#168452] text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>Konfirmasi ke Admin via WhatsApp</span>
+                    </a>
                   </div>
                 )}
 
@@ -702,7 +776,7 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
                   <button
                     type="button"
                     disabled={authLoading}
-                    onClick={handleSignOut}
+                    onClick={() => setConfirmSignOutOpen(true)}
                     className="min-h-[42px] px-3 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 text-rose-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                   >
                     <LogOut className="w-4 h-4 shrink-0" />
@@ -744,6 +818,16 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
                 </div>
 
                 <div className="space-y-2">
+                  {authTab === 'register' && (
+                    <input
+                      type="text"
+                      value={registerNameInput}
+                      onChange={(e) => setRegisterNameInput(e.target.value)}
+                      placeholder="Nama panggilan (mis. Ahmad)"
+                      autoComplete="name"
+                      className={`w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold ${theme.inputField}`}
+                    />
+                  )}
                   <input
                     type="text"
                     required
@@ -862,17 +946,172 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
             </div>
           </div>
 
-          {/* Pasang Aplikasi (PWA) */}
+          {/* Bantuan & Hubungi Admin */}
+          <div className={`p-4 ${theme.card}`}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-black text-slate-900">Bantuan &amp; Hubungi Admin</h2>
+              </div>
+              <a
+                href={buildAdminWhatsAppUrl(
+                  buildGeneralSupportMessage(
+                    authUser ? formatAccountLabel(authUser.email) : undefined,
+                    profile.displayName
+                  )
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3.5 py-2 rounded-2xl bg-[#E8F8F0] hover:bg-[#D5F2E3] border-2 border-[#A7E3C6] text-[#14653D] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Chat WA</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Reset Progres & Capaian */}
           <div className={`p-4 space-y-2.5 ${theme.card}`}>
-            <h2 className="text-sm font-black text-slate-900">Aplikasi di Perangkat</h2>
-            <PWAInstallButton
-              ageMode={profile.ageMode}
-              colorScheme={profile.colorScheme}
-              fullWidth
-            />
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-slate-900">Reset Progres</h2>
+                <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                  Mulai hafalan dari 0. Nama dan foto profil tetap aman.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={resetLoading}
+                onClick={() => setConfirmResetOpen(true)}
+                className="min-h-[40px] px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border-2 border-rose-200 text-rose-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            {resetFeedback && (
+              <div
+                role="status"
+                className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                  resetFeedback.ok
+                    ? 'bg-[#E8F8F0] border-[#A7E3C6] text-[#14653D]'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {resetFeedback.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{resetFeedback.message}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Modal Konfirmasi Keluar Akun */}
+      {confirmSignOutOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-signout-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => !authLoading && setConfirmSignOutOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl p-5 space-y-4 bg-white border-2 border-[#DCEBE8] text-slate-900 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <h3 id="confirm-signout-title" className="text-base font-black text-slate-900">
+                Keluar dari Akun?
+              </h3>
+              <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">
+                Semua data akun Anda tetap tersimpan aman di cloud. Tampilan perangkat ini akan
+                kembali ke memori Mode Tamu lokal.
+              </p>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => setConfirmSignOutOpen(false)}
+                className={`flex-1 min-h-[44px] px-3 py-2 text-xs sm:text-sm ${theme.secondaryBtn}`}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={handleConfirmSignOut}
+                className="flex-1 min-h-[44px] px-3 py-2 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {authLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4" />
+                )}
+                <span>Ya, Keluar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Reset Progres */}
+      {confirmResetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-reset-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => !resetLoading && setConfirmResetOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl p-5 space-y-4 bg-white border-2 border-[#DCEBE8] text-slate-900 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <h3 id="confirm-reset-title" className="text-base font-black text-slate-900">
+                Reset Semua Progres?
+              </h3>
+              <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">
+                XP, bintang, streak, progres surah, antrean muraja&apos;ah, dan target harian akan
+                dikembalikan ke 0. Nama dan foto profil tidak akan berubah.
+                {isApprovedAccount
+                  ? ' Perubahan ini juga diterapkan ke akun cloud Anda.'
+                  : ''}
+              </p>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={resetLoading}
+                onClick={() => setConfirmResetOpen(false)}
+                className={`flex-1 min-h-[44px] px-3 py-2 text-xs sm:text-sm ${theme.secondaryBtn}`}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={resetLoading}
+                onClick={handleConfirmResetProgress}
+                className="flex-1 min-h-[44px] px-3 py-2 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {resetLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" />
+                )}
+                <span>Ya, Reset ke 0</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
