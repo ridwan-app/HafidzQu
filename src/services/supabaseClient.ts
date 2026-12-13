@@ -162,30 +162,96 @@ export function createDefaultProfile(): UserProfile {
   };
 }
 
+function sanitizeActiveDates(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  return Array.from(
+    new Set(raw.filter((d): d is string => typeof d === 'string' && dateRe.test(d)))
+  )
+    .sort()
+    .slice(-45);
+}
+
+function sanitizeDailyTarget(raw: unknown): number {
+  const n = Number(raw);
+  if (n === 3 || n === 5 || n === 10) return n;
+  return 5;
+}
+
+function sanitizeLastSession(raw: unknown): DailyStats['lastSession'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const surahNumber = Number(r.surahNumber);
+  if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) return undefined;
+  const mode =
+    r.mode === 'susun_ayat' || r.mode === 'sambung_ayat' || r.mode === 'tadabbur'
+      ? r.mode
+      : 'susun_ayat';
+  const difficulty = r.difficulty === 2 || r.difficulty === 3 ? r.difficulty : 1;
+  return {
+    surahNumber,
+    mode,
+    difficulty,
+    initialTasmiMode: Boolean(r.initialTasmiMode),
+    updatedAt: typeof r.updatedAt === 'string' && r.updatedAt ? r.updatedAt : new Date().toISOString(),
+  };
+}
+
+function sanitizeTargetSurah(raw: unknown): number | undefined {
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 1 && n <= 114) return n;
+  return undefined;
+}
+
+function sanitizeWeeklyTargetDays(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (Number.isInteger(n) && n >= 1 && n <= 7) return n;
+  return 7;
+}
+
 export function getNormalizedDailyStats(profile: UserProfile): DailyStats {
   const today = getTodayDateString();
-  if (profile.dailyStats && profile.dailyStats.date === today) {
-    const claimed = Array.isArray(profile.dailyStats.claimedMissionIds)
+  const raw = profile.dailyStats;
+  const dailyTargetAyahs = sanitizeDailyTarget(raw?.dailyTargetAyahs);
+  const weeklyTargetDays = sanitizeWeeklyTargetDays(raw?.weeklyTargetDays);
+  const targetSurahNumber = sanitizeTargetSurah(raw?.targetSurahNumber);
+  const activeDates = sanitizeActiveDates(raw?.activeDates);
+  const lastSession = sanitizeLastSession(raw?.lastSession);
+
+  if (raw && raw.date === today) {
+    const claimed = Array.isArray(raw.claimedMissionIds)
       ? Array.from(
           new Set(
-            profile.dailyStats.claimedMissionIds.filter((id) => typeof id === 'string' && id.trim())
+            raw.claimedMissionIds.filter((id) => typeof id === 'string' && id.trim())
           )
         )
       : [];
     return {
       date: today,
-      sessionsCompleted: Math.max(0, Number(profile.dailyStats.sessionsCompleted) || 0),
-      wordsMastered: Math.max(0, Number(profile.dailyStats.wordsMastered) || 0),
-      mutasyabihatSolved: Math.max(0, Number(profile.dailyStats.mutasyabihatSolved) || 0),
+      sessionsCompleted: Math.max(0, Number(raw.sessionsCompleted) || 0),
+      ayahsCompleted: Math.max(0, Number(raw.ayahsCompleted) || 0),
+      wordsMastered: Math.max(0, Number(raw.wordsMastered) || 0),
+      mutasyabihatSolved: Math.max(0, Number(raw.mutasyabihatSolved) || 0),
       claimedMissionIds: claimed,
+      dailyTargetAyahs,
+      weeklyTargetDays,
+      targetSurahNumber,
+      activeDates,
+      lastSession,
     };
   }
   return {
     date: today,
     sessionsCompleted: 0,
+    ayahsCompleted: 0,
     wordsMastered: 0,
     mutasyabihatSolved: 0,
     claimedMissionIds: [],
+    dailyTargetAyahs,
+    weeklyTargetDays,
+    targetSurahNumber,
+    activeDates,
+    lastSession,
   };
 }
 
@@ -1074,6 +1140,25 @@ async function runSyncTwoWayWithCloudInternal(
           ...(localDaily.claimedMissionIds || []),
         ])
       );
+      const mergedActiveDates = sanitizeActiveDates([
+        ...(cloudDaily.activeDates || []),
+        ...(localDaily.activeDates || []),
+      ]);
+      const mergedLastSession =
+        cloudDaily.lastSession && localDaily.lastSession
+          ? cloudDaily.lastSession.updatedAt >= localDaily.lastSession.updatedAt
+            ? cloudDaily.lastSession
+            : localDaily.lastSession
+          : cloudDaily.lastSession || localDaily.lastSession;
+      const mergedDailyTarget = isSameExistingAccount
+        ? localDaily.dailyTargetAyahs ?? cloudDaily.dailyTargetAyahs ?? 5
+        : cloudDaily.dailyTargetAyahs ?? localDaily.dailyTargetAyahs ?? 5;
+      const mergedWeeklyTargetDays = isSameExistingAccount
+        ? localDaily.weeklyTargetDays ?? cloudDaily.weeklyTargetDays ?? 7
+        : cloudDaily.weeklyTargetDays ?? localDaily.weeklyTargetDays ?? 7;
+      const mergedTargetSurah = isSameExistingAccount
+        ? localDaily.targetSurahNumber ?? cloudDaily.targetSurahNumber
+        : cloudDaily.targetSurahNumber ?? localDaily.targetSurahNumber;
 
       mergedProfile = {
         ...defaults,
@@ -1132,12 +1217,21 @@ async function runSyncTwoWayWithCloudInternal(
             cloudDaily.sessionsCompleted,
             localDaily.sessionsCompleted
           ),
+          ayahsCompleted: Math.max(
+            cloudDaily.ayahsCompleted || 0,
+            localDaily.ayahsCompleted || 0
+          ),
           wordsMastered: Math.max(cloudDaily.wordsMastered, localDaily.wordsMastered),
           mutasyabihatSolved: Math.max(
             cloudDaily.mutasyabihatSolved,
             localDaily.mutasyabihatSolved
           ),
           claimedMissionIds: mergedClaimedMissions,
+          dailyTargetAyahs: mergedDailyTarget,
+          weeklyTargetDays: mergedWeeklyTargetDays,
+          targetSurahNumber: mergedTargetSurah,
+          activeDates: mergedActiveDates,
+          lastSession: mergedLastSession,
         },
       };
     } else {

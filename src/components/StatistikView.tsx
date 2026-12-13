@@ -5,15 +5,12 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
-  Flame,
   Loader2,
   Lock,
   LogIn,
   LogOut,
   RefreshCw,
   ShieldCheck,
-  Star,
-  Target,
   Unlock,
   UserCheck,
   UserPlus,
@@ -41,7 +38,7 @@ import {
 } from '../services/supabaseClient';
 import { PlayerAvatar, PlayerAvatarEditor } from './PlayerAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
-import islamicHeroBanner from '../assets/images/islamic_hero_banner_1797086420465.jpg';
+import islamicHeroBanner from '../assets/images/islamic_hero_clean_1797170905608.jpg';
 
 interface StatistikViewProps {
   profile: UserProfile;
@@ -250,11 +247,6 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
     }
   };
 
-  const accuracyLabel =
-    profile.totalAttempts > 0
-      ? `${Math.round((profile.correctAttempts / profile.totalAttempts) * 100)}%`
-      : '—';
-
   const level = Math.floor(profile.xp / 1000) + 1;
   const levelTitle =
     level >= 5 ? 'Hafidz Mutqin' : level >= 3 ? 'Penjaga Juz Amma' : 'Al-Hafidz Pemula';
@@ -266,8 +258,8 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Unified Sunlit Islamic Profile Banner matching Beranda */}
-      <section className="relative overflow-hidden rounded-3xl p-4 sm:p-5 min-h-[120px] flex items-end bg-gradient-to-br from-[#6ED0EC] to-[#8AD8A7] border-2 border-[#BFE6DE] shadow-[0_8px_22px_rgba(14,116,144,0.14)]">
+      {/* Unified Sunlit Islamic Profile Banner matching Beranda (Side-by-Side Avatar + Translucent Glass Card) */}
+      <section className="relative overflow-hidden rounded-3xl px-3.5 py-3 sm:px-5 sm:py-4 min-h-[136px] sm:min-h-[164px] flex flex-col justify-end bg-gradient-to-br from-[#6ED0EC] to-[#8AD8A7] border-2 border-[#BFE6DE] shadow-[0_8px_22px_rgba(14,116,144,0.14)]">
         <img
           src={islamicHeroBanner}
           alt="Ilustrasi masjid pagi cerah"
@@ -276,18 +268,18 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#0E4A39]/65 via-[#0E4A39]/25 to-transparent pointer-events-none"
+          className="absolute inset-0 bg-gradient-to-t from-[#0E4A39]/42 via-[#0E4A39]/10 to-transparent pointer-events-none"
         />
 
-        <div className="relative z-10 flex items-center gap-3.5 w-full">
-          <PlayerAvatar profile={profile} size={66} shape="circle" />
-          <div className="min-w-0 flex-1 backdrop-blur-md bg-white/88 border border-white rounded-2xl px-3.5 py-2.5 shadow-xs">
+        <div className="relative z-10 w-full flex items-center gap-2.5 sm:gap-3.5 pt-10 sm:pt-14">
+          <PlayerAvatar profile={profile} size={62} shape="circle" />
+          <div className="flex-1 min-w-0 backdrop-blur-sm bg-white/45 border border-white/65 rounded-2xl px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-sm">
             <div className="flex items-center justify-between gap-2">
-              <h1 className="text-lg sm:text-xl font-black text-slate-900 truncate leading-tight">
+              <h1 className="text-base sm:text-lg font-black text-slate-900 truncate leading-tight drop-shadow-[0_1px_1px_rgba(255,255,255,0.65)]">
                 {profile.displayName}
               </h1>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-black leading-none shrink-0 ${
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-black leading-none shrink-0 shadow-xs ${
                   isAdminAccount
                     ? 'bg-indigo-600 text-white'
                     : isApprovedAccount
@@ -307,50 +299,16 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1.5 mt-1">
-              <span className="px-2.5 py-0.5 rounded-full bg-[#1E9E63] text-white text-[11px] font-extrabold leading-none">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#1E9E63] text-white text-[10.5px] font-extrabold leading-none shadow-xs">
                 Lv. {level}
               </span>
-              <span className="text-xs font-extrabold text-slate-700 truncate">
+              <span className="text-xs font-extrabold text-slate-900 truncate drop-shadow-[0_1px_1px_rgba(255,255,255,0.65)]">
                 {levelTitle}
               </span>
             </div>
           </div>
         </div>
       </section>
-
-      {/* 4 Compact KPI Cards (2x2 Mobile, 4 Columns Tablet/Desktop) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#FFF6EE] to-[#FFE7D4] border-2 border-[#F5AF79] border-b-4 border-b-[#DE894B]">
-          <p className="text-xs font-extrabold text-orange-900/75">Streak</p>
-          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-slate-900">
-            <Flame className="w-5 h-5 text-orange-500" />
-            <span>{profile.streakDays} hr</span>
-          </p>
-        </div>
-
-        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#EEFCF4] to-[#D5F5E4] border-2 border-[#59C992] border-b-4 border-b-[#2B9F69]">
-          <p className="text-xs font-extrabold text-emerald-900/75">Akurasi</p>
-          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-[#147A4B]">
-            <Target className="w-5 h-5 text-[#1E9E63]" />
-            <span>{accuracyLabel}</span>
-          </p>
-        </div>
-
-        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#FFF9E6] to-[#FFEDC0] border-2 border-[#E9B545] border-b-4 border-b-[#CC911A]">
-          <p className="text-xs font-extrabold text-amber-900/75">Bintang</p>
-          <p className="text-2xl font-black tabular-nums mt-0.5 inline-flex items-center gap-1.5 text-slate-900">
-            <Star className="w-5 h-5 text-amber-500 fill-amber-400" />
-            <span>{profile.stars}</span>
-          </p>
-        </div>
-
-        <div className="p-3.5 rounded-2xl bg-gradient-to-b from-[#ECFAFF] to-[#D4EFFB] border-2 border-[#4EB7DF] border-b-4 border-b-[#2B94BE]">
-          <p className="text-xs font-extrabold text-sky-900/75">Kata Dikuasai</p>
-          <p className="text-2xl font-black tabular-nums mt-0.5 text-slate-900">
-            {profile.wordsMastered}
-          </p>
-        </div>
-      </div>
 
       {/* PANEL PERSETUJUAN ADMIN (Hanya tampil untuk akun Admin) */}
       {isAdminAccount && (

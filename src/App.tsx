@@ -60,6 +60,7 @@ import { SusunAyahItem, SusunAyatSession } from './components/modes/SusunAyatSes
 import { SambungAyatSession } from './components/modes/SambungAyatSession';
 import { TadabburSession } from './components/modes/TadabburSession';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { WelcomeAuthModal } from './components/WelcomeAuthModal';
 
 interface LaunchConfig {
   surah: SurahMeta;
@@ -85,6 +86,23 @@ interface ActiveMurajaahSession {
 type ActiveSession = ActiveSurahSession | ActiveMurajaahSession | null;
 
 const CLAIMED_MISSIONS_KEY = 'hafidzqu_claimed_missions_v1';
+const WELCOME_SEEN_KEY = 'hafidzqu_welcome_seen_v1';
+
+function hasSeenWelcomeModal(): boolean {
+  try {
+    return localStorage.getItem(WELCOME_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markWelcomeModalSeen(): void {
+  try {
+    localStorage.setItem(WELCOME_SEEN_KEY, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadClaimedMissionsToday(): string[] {
   try {
@@ -120,6 +138,8 @@ export default function App() {
   const [mabarSubTab, setMabarSubTab] = useState<MabarSubTab>('murajaah');
   const [notifOpen, setNotifOpen] = useState(false);
   const [supabaseAvailable, setSupabaseAvailable] = useState(false);
+  const [authCheckReady, setAuthCheckReady] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => hasSeenWelcomeModal());
   const [authUser, setAuthUser] = useState<CloudAuthUser | null>(null);
   const [accountStatus, setAccountStatus] = useState<AccountApprovalStatus>('guest');
   const [accountRole, setAccountRole] = useState<AccountRole>('member');
@@ -234,6 +254,8 @@ export default function App() {
         const currentUser = await getCurrentAuthUser();
         setAuthUser(currentUser);
         if (currentUser) {
+          markWelcomeModalSeen();
+          setWelcomeDismissed(true);
           await runTwoWayCloudSync(currentUser);
         } else {
           setAccountStatus('guest');
@@ -242,6 +264,8 @@ export default function App() {
         unsubscribe = subscribeAuthUser((nextUser) => {
           setAuthUser(nextUser);
           if (nextUser) {
+            markWelcomeModalSeen();
+            setWelcomeDismissed(true);
             runTwoWayCloudSync(nextUser).catch(() => {});
           } else {
             setAccountStatus('guest');
@@ -259,7 +283,10 @@ export default function App() {
           }
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setAuthCheckReady(true);
+      });
 
     return () => unsubscribe();
   }, [runTwoWayCloudSync]);
@@ -395,6 +422,19 @@ export default function App() {
       setCachedSurahs((prev) =>
         prev.includes(config.surah.number) ? prev : [...prev, config.surah.number]
       );
+      const currentDaily = getNormalizedDailyStats(profile);
+      updateProfile({
+        dailyStats: {
+          ...currentDaily,
+          lastSession: {
+            surahNumber: config.surah.number,
+            mode: config.mode,
+            difficulty: config.difficulty,
+            initialTasmiMode: Boolean(config.initialTasmiMode),
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      });
       setActiveSession({
         kind: 'surah',
         ...config,
@@ -489,14 +529,27 @@ export default function App() {
         difficulty: SusunDifficulty;
         totalAyahs: number;
         rangeStart?: number;
+        initialTasmiMode?: boolean;
         mabarChallengeCode?: string;
         startedAtMs?: number;
       }
     ) => {
       const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
+      const earnedAyahs = Math.max(
+        0,
+        Array.isArray(summary.completedAyahNumbers) && summary.completedAyahNumbers.length > 0
+          ? summary.completedAyahNumbers.length
+          : summary.completedAyahs || 0
+      );
       setProfile((prev) => {
         const streak = computeNextStreak(prev);
         const daily = getNormalizedDailyStats(prev);
+        const nextActiveDates =
+          earnedAyahs > 0 || !summary.isPartialExit
+            ? Array.from(new Set([...(daily.activeDates || []), streak.lastActiveDate]))
+                .sort()
+                .slice(-45)
+            : daily.activeDates || [];
         const next: UserProfile = {
           ...prev,
           id: targetUserId,
@@ -511,7 +564,18 @@ export default function App() {
             ...daily,
             sessionsCompleted:
               daily.sessionsCompleted + (!summary.isPartialExit ? 1 : 0),
+            ayahsCompleted: (daily.ayahsCompleted || 0) + earnedAyahs,
             wordsMastered: daily.wordsMastered + summary.wordsMastered,
+            activeDates: nextActiveDates,
+            lastSession: meta
+              ? {
+                  surahNumber: meta.surahNumber,
+                  mode: meta.mode,
+                  difficulty: meta.difficulty,
+                  initialTasmiMode: Boolean(meta.initialTasmiMode),
+                  updatedAt: new Date().toISOString(),
+                }
+              : daily.lastSession,
           },
         };
         saveProfile(next, undefined, isApprovedAccount)
@@ -620,6 +684,9 @@ export default function App() {
           dailyStats: {
             ...daily,
             mutasyabihatSolved: daily.mutasyabihatSolved + (isCorrect ? 1 : 0),
+            activeDates: Array.from(new Set([...(daily.activeDates || []), streak.lastActiveDate]))
+              .sort()
+              .slice(-45),
           },
         };
         saveProfile(next, undefined, isApprovedAccount)
@@ -735,6 +802,7 @@ export default function App() {
                 difficulty: activeSession.difficulty,
                 totalAyahs: activeSession.surah.ayahCount,
                 rangeStart: activeSession.rangeStart,
+                initialTasmiMode: activeSession.initialTasmiMode,
                 mabarChallengeCode: activeSession.mabarChallengeCode,
                 startedAtMs: activeSession.startedAtMs,
               })
@@ -1170,6 +1238,24 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+
+      {authCheckReady && !authUser && !welcomeDismissed && !activeSession && (
+        <WelcomeAuthModal
+          supabaseAvailable={supabaseAvailable}
+          defaultDisplayName={profile.displayName}
+          onContinueAsGuest={() => {
+            markWelcomeModalSeen();
+            setWelcomeDismissed(true);
+          }}
+          onAuthComplete={(displayName) => {
+            if (displayName) {
+              updateProfile({ displayName });
+            }
+            markWelcomeModalSeen();
+            setWelcomeDismissed(true);
+          }}
+        />
       )}
 
       <OfflineIndicator />

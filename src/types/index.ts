@@ -42,12 +42,26 @@ export type AvatarPresetId =
   | 'ikhwan_songkok'
   | 'akhwat_peach';
 
+export interface LastPlayedSession {
+  surahNumber: number;
+  mode: LearningModeType;
+  difficulty: SusunDifficulty;
+  initialTasmiMode?: boolean;
+  updatedAt: string;
+}
+
 export interface DailyStats {
   date: string; // YYYY-MM-DD
   sessionsCompleted: number;
+  ayahsCompleted?: number;
   wordsMastered: number;
   mutasyabihatSolved: number;
   claimedMissionIds?: string[];
+  dailyTargetAyahs?: number; // 3 | 5 | 10 (default 5)
+  weeklyTargetDays?: number; // 1..7 days per week (default 7)
+  targetSurahNumber?: number; // 1..114 chosen focus surah for daily target
+  activeDates?: string[]; // YYYY-MM-DD dates with completed practice
+  lastSession?: LastPlayedSession;
 }
 
 export interface UserProfile {
