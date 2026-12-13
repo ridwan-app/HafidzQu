@@ -47,6 +47,7 @@ export interface DailyStats {
   sessionsCompleted: number;
   wordsMastered: number;
   mutasyabihatSolved: number;
+  claimedMissionIds?: string[];
 }
 
 export interface UserProfile {

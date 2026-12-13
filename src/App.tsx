@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -134,6 +134,7 @@ export default function App() {
     message: string;
     retryConfig: LaunchConfig;
   } | null>(null);
+  const profileSyncTimerRef = useRef<number | null>(null);
 
   const isApprovedAccount = Boolean(authUser && accountStatus === 'approved');
   const isAdminAccount = Boolean(
@@ -181,11 +182,26 @@ export default function App() {
       setAccountStatus(result.approvalStatus);
       setAccountRole(result.role);
 
-      if (result.synced && result.approvalStatus === 'approved') {
+      if (result.approvalStatus === 'approved') {
         setProfile(result.profile);
         setProgressRecords(result.progressRecords);
         setSrsQueue(result.srsQueue);
         setSolvedMutasyabihat(result.solvedMutasyabihat);
+        const syncedClaimed = result.profile.dailyStats?.claimedMissionIds;
+        if (Array.isArray(syncedClaimed) && syncedClaimed.length > 0) {
+          setClaimedMissions((prev) => {
+            const merged = Array.from(new Set([...prev, ...syncedClaimed]));
+            try {
+              localStorage.setItem(
+                CLAIMED_MISSIONS_KEY,
+                JSON.stringify({ date: getTodayDateString(), ids: merged })
+              );
+            } catch {
+              // Ignore storage quota
+            }
+            return merged;
+          });
+        }
         const lb = await fetchLiveLeaderboard(50);
         const rankIdx = lb.entries.findIndex((e) => e.userId === user.id);
         setLiveLeagueRank(rankIdx >= 0 ? rankIdx + 1 : null);
@@ -248,16 +264,55 @@ export default function App() {
     return () => unsubscribe();
   }, [runTwoWayCloudSync]);
 
+  const handleCloudWriteOutcome = useCallback(
+    (res: { ok: boolean; error?: string; schemaMissing?: boolean }) => {
+      if (res.ok) {
+        setCloudSyncError(null);
+        setCloudSchemaMissing(false);
+      } else {
+        if (res.schemaMissing) setCloudSchemaMissing(true);
+        if (res.error) setCloudSyncError(res.error);
+      }
+    },
+    []
+  );
+
   const updateProfile = useCallback(
     (patch: Partial<UserProfile>) => {
       setProfile((prev) => {
-        const next: UserProfile = { ...prev, ...patch };
-        saveProfile(next, undefined, isApprovedAccount);
+        const next: UserProfile = {
+          ...prev,
+          ...patch,
+          id: isApprovedAccount && authUser?.id ? authUser.id : prev.id,
+        };
+        // Save locally right away so UI & offline state are instant
+        saveProfile(next, undefined, false);
+
+        // Debounce Supabase writes so typing Nama Pemain sends one clean final update
+        if (isApprovedAccount && authUser?.id) {
+          if (profileSyncTimerRef.current !== null) {
+            window.clearTimeout(profileSyncTimerRef.current);
+          }
+          profileSyncTimerRef.current = window.setTimeout(() => {
+            profileSyncTimerRef.current = null;
+            saveProfile(next, undefined, true)
+              .then(handleCloudWriteOutcome)
+              .catch(() => {});
+          }, 450);
+        }
         return next;
       });
     },
-    [isApprovedAccount]
+    [isApprovedAccount, authUser?.id, handleCloudWriteOutcome]
   );
+
+  useEffect(() => {
+    return () => {
+      if (profileSyncTimerRef.current !== null) {
+        window.clearTimeout(profileSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   const dueMurajaahCount = useMemo(() => {
     const now = Date.now();
@@ -314,9 +369,17 @@ export default function App() {
       } catch {
         // Ignore storage error
       }
-      updateProfile({ stars: profile.stars + rewardStars, xp: profile.xp + 50 });
+      const daily = getNormalizedDailyStats(profile);
+      updateProfile({
+        stars: profile.stars + rewardStars,
+        xp: profile.xp + 50,
+        dailyStats: {
+          ...daily,
+          claimedMissionIds: nextClaimed,
+        },
+      });
     },
-    [claimedMissions, profile.stars, profile.xp, updateProfile]
+    [claimedMissions, profile, updateProfile]
   );
 
   // Launch a Surah learning session (fetching from AlQuran.cloud or cache)
@@ -358,6 +421,7 @@ export default function App() {
       surahNameLatin: string;
       ayah: AyahData;
     }) => {
+      const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
       setSrsQueue((prev) => {
         const { nextQueue, changedItem } = recordSrsMistake(prev, {
           surahNumber: payload.surahNumber,
@@ -367,34 +431,42 @@ export default function App() {
           translationId: payload.ayah.translationId,
           audioUrl: payload.ayah.audioUrl,
         });
-        saveSrsQueue(profile.id, nextQueue, changedItem, undefined, isApprovedAccount);
+        saveSrsQueue(targetUserId, nextQueue, changedItem, undefined, isApprovedAccount)
+          .then(handleCloudWriteOutcome)
+          .catch(() => {});
         return nextQueue;
       });
     },
-    [profile.id, isApprovedAccount]
+    [profile.id, authUser?.id, isApprovedAccount, handleCloudWriteOutcome]
   );
 
   // Advance SRS interval (1d -> 3d -> 7d -> 14d) after Muraja'ah drill ayah outcome
   const handleSrsDrillOutcome = useCallback(
     (srsItemId: string, hadMistake: boolean) => {
+      const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
       setSrsQueue((prev) => {
         const { nextQueue, changedItem } = advanceSrsItem(prev, srsItemId, hadMistake);
-        saveSrsQueue(profile.id, nextQueue, changedItem, undefined, isApprovedAccount);
+        saveSrsQueue(targetUserId, nextQueue, changedItem, undefined, isApprovedAccount)
+          .then(handleCloudWriteOutcome)
+          .catch(() => {});
         return nextQueue;
       });
     },
-    [profile.id, isApprovedAccount]
+    [profile.id, authUser?.id, isApprovedAccount, handleCloudWriteOutcome]
   );
 
   const handleRemoveSrsItem = useCallback(
     (id: string) => {
+      const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
       setSrsQueue((prev) => {
         const nextQueue = prev.filter((item) => item.id !== id);
-        saveSrsQueue(profile.id, nextQueue, undefined, id, isApprovedAccount);
+        saveSrsQueue(targetUserId, nextQueue, undefined, id, isApprovedAccount)
+          .then(handleCloudWriteOutcome)
+          .catch(() => {});
         return nextQueue;
       });
     },
-    [profile.id, isApprovedAccount]
+    [profile.id, authUser?.id, isApprovedAccount, handleCloudWriteOutcome]
   );
 
   // Record completed (or partial-exit saved) session stats & per-ayah level progress
@@ -421,11 +493,13 @@ export default function App() {
         startedAtMs?: number;
       }
     ) => {
+      const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
       setProfile((prev) => {
         const streak = computeNextStreak(prev);
         const daily = getNormalizedDailyStats(prev);
         const next: UserProfile = {
           ...prev,
+          id: targetUserId,
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
           xp: prev.xp + summary.xpEarned,
@@ -440,7 +514,9 @@ export default function App() {
             wordsMastered: daily.wordsMastered + summary.wordsMastered,
           },
         };
-        saveProfile(next, undefined, isApprovedAccount);
+        saveProfile(next, undefined, isApprovedAccount)
+          .then(handleCloudWriteOutcome)
+          .catch(() => {});
         return next;
       });
 
@@ -492,7 +568,9 @@ export default function App() {
           const nextRecords = existing
             ? prev.map((r) => (r === existing ? updated : r))
             : [...prev, updated];
-          upsertLevelProgress(profile.id, nextRecords, updated, isApprovedAccount);
+          upsertLevelProgress(targetUserId, nextRecords, updated, isApprovedAccount)
+            .then(handleCloudWriteOutcome)
+            .catch(() => {});
           return nextRecords;
         });
 
@@ -514,16 +592,25 @@ export default function App() {
         }
       }
     },
-    [profile.id, profile.displayName, profile.avatarPresetId, authUser, isApprovedAccount]
+    [
+      profile.id,
+      profile.displayName,
+      profile.avatarPresetId,
+      authUser,
+      isApprovedAccount,
+      handleCloudWriteOutcome,
+    ]
   );
 
   const handleSolveMutasyabihat = useCallback(
     (challengeId: string, isCorrect: boolean) => {
+      const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
       setProfile((prev) => {
         const streak = computeNextStreak(prev);
         const daily = getNormalizedDailyStats(prev);
         const next: UserProfile = {
           ...prev,
+          id: targetUserId,
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
           xp: prev.xp + (isCorrect ? 25 : 5),
@@ -535,7 +622,9 @@ export default function App() {
             mutasyabihatSolved: daily.mutasyabihatSolved + (isCorrect ? 1 : 0),
           },
         };
-        saveProfile(next, undefined, isApprovedAccount);
+        saveProfile(next, undefined, isApprovedAccount)
+          .then(handleCloudWriteOutcome)
+          .catch(() => {});
         return next;
       });
 
@@ -544,12 +633,18 @@ export default function App() {
           if (prev.includes(challengeId)) return prev;
           const next = [...prev, challengeId];
           saveSolvedMutasyabihatLocal(next);
-          saveProfile(loadProfileLocal(), next, isApprovedAccount);
+          saveProfile(
+            { ...loadProfileLocal(), id: targetUserId },
+            next,
+            isApprovedAccount
+          )
+            .then(handleCloudWriteOutcome)
+            .catch(() => {});
           return next;
         });
       }
     },
-    [isApprovedAccount]
+    [profile.id, authUser?.id, isApprovedAccount, handleCloudWriteOutcome]
   );
 
   // Full-focus Learning Session (responsive full viewport for mobile, tablet & desktop)

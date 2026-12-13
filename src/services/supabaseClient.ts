@@ -165,11 +165,19 @@ export function createDefaultProfile(): UserProfile {
 export function getNormalizedDailyStats(profile: UserProfile): DailyStats {
   const today = getTodayDateString();
   if (profile.dailyStats && profile.dailyStats.date === today) {
+    const claimed = Array.isArray(profile.dailyStats.claimedMissionIds)
+      ? Array.from(
+          new Set(
+            profile.dailyStats.claimedMissionIds.filter((id) => typeof id === 'string' && id.trim())
+          )
+        )
+      : [];
     return {
       date: today,
       sessionsCompleted: Math.max(0, Number(profile.dailyStats.sessionsCompleted) || 0),
       wordsMastered: Math.max(0, Number(profile.dailyStats.wordsMastered) || 0),
       mutasyabihatSolved: Math.max(0, Number(profile.dailyStats.mutasyabihatSolved) || 0),
+      claimedMissionIds: claimed,
     };
   }
   return {
@@ -177,6 +185,7 @@ export function getNormalizedDailyStats(profile: UserProfile): DailyStats {
     sessionsCompleted: 0,
     wordsMastered: 0,
     mutasyabihatSolved: 0,
+    claimedMissionIds: [],
   };
 }
 
@@ -210,11 +219,17 @@ export function loadProfileLocal(): UserProfile {
   }
 }
 
+export interface CloudWriteResult {
+  ok: boolean;
+  error?: string;
+  schemaMissing?: boolean;
+}
+
 export async function saveProfile(
   profile: UserProfile,
   solvedMutasyabihat?: string[],
   allowCloudWrite = false
-): Promise<void> {
+): Promise<CloudWriteResult> {
   try {
     localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
   } catch {
@@ -222,7 +237,9 @@ export async function saveProfile(
   }
 
   const sb = getSupabaseClient();
-  if (!allowCloudWrite || !sb || !isUuid(profile.id)) return;
+  if (!allowCloudWrite || !sb || !isUuid(profile.id)) {
+    return { ok: true };
+  }
 
   try {
     const safeName = (profile.displayName || 'Hafidz').trim().slice(0, 40) || 'Hafidz';
@@ -230,24 +247,27 @@ export async function saveProfile(
     const safePhoto = sanitizeAvatarPhoto(profile.avatarPhotoUrl);
     const nowIso = new Date().toISOString();
 
+    const safeQari = profile.qari === 'ar.alafasy' ? 'ar.alafasy' : 'ar.husary';
+    const safeFontFamily =
+      profile.arabicFontFamily === 'scheherazade' ? 'scheherazade' : 'amiri';
+    const safeFontSize = Math.min(44, Math.max(24, Math.round(Number(profile.arabicFontSize) || 32)));
+
     const profilePayload: Record<string, unknown> = {
-      id: profile.id,
       display_name: safeName,
       avatar_preset_id: safePreset,
       avatar_photo_url: safePhoto,
-      age_mode: profile.ageMode,
-      qari: profile.qari,
-      arabic_font_family: profile.arabicFontFamily,
-      arabic_font_size: profile.arabicFontSize,
-      all_juz_unlocked: profile.allJuzUnlocked,
-      sound_enabled: profile.soundEnabled,
-      streak_days: profile.streakDays,
+      qari: safeQari,
+      arabic_font_family: safeFontFamily,
+      arabic_font_size: safeFontSize,
+      all_juz_unlocked: Boolean(profile.allJuzUnlocked),
+      sound_enabled: Boolean(profile.soundEnabled),
+      streak_days: Math.max(0, Number(profile.streakDays) || 0),
       last_active_date: profile.lastActiveDate,
-      xp: profile.xp,
-      stars: profile.stars,
-      words_mastered: profile.wordsMastered,
-      total_attempts: profile.totalAttempts,
-      correct_attempts: profile.correctAttempts,
+      xp: Math.max(0, Number(profile.xp) || 0),
+      stars: Math.max(0, Number(profile.stars) || 0),
+      words_mastered: Math.max(0, Number(profile.wordsMastered) || 0),
+      total_attempts: Math.max(0, Number(profile.totalAttempts) || 0),
+      correct_attempts: Math.max(0, Number(profile.correctAttempts) || 0),
       daily_stats: getNormalizedDailyStats(profile),
       updated_at: nowIso,
     };
@@ -256,21 +276,51 @@ export async function saveProfile(
       profilePayload.solved_mutasyabihat = solvedMutasyabihat;
     }
 
-    await Promise.all([
-      sb.from('profiles').upsert(profilePayload),
-      sb.from('leaderboard_entries').upsert({
-        user_id: profile.id,
-        display_name: safeName,
-        avatar_preset_id: safePreset,
-        avatar_photo_url: safePhoto,
-        xp: profile.xp,
-        streak_days: profile.streakDays,
-        words_mastered: profile.wordsMastered,
-        updated_at: nowIso,
-      }),
+    const [profileRes, lbRes] = await Promise.all([
+      sb.from('profiles').update(profilePayload).eq('id', profile.id),
+      sb.from('leaderboard_entries').upsert(
+        {
+          user_id: profile.id,
+          display_name: safeName,
+          avatar_preset_id: safePreset,
+          avatar_photo_url: safePhoto,
+          xp: Math.max(0, Number(profile.xp) || 0),
+          streak_days: Math.max(0, Number(profile.streakDays) || 0),
+          words_mastered: Math.max(0, Number(profile.wordsMastered) || 0),
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id' }
+      ),
     ]);
-  } catch {
-    // Fail silently; local state remains authoritative when offline
+
+    if (profileRes.error) {
+      const missingCol = isMissingTableError(profileRes.error);
+      // Best-effort fallback so display_name & avatar still save even on legacy constraints/columns
+      await sb
+        .from('profiles')
+        .update({ display_name: safeName })
+        .eq('id', profile.id);
+      return {
+        ok: false,
+        schemaMissing: missingCol,
+        error: profileRes.error.message,
+      };
+    }
+
+    if (lbRes.error) {
+      return {
+        ok: false,
+        schemaMissing: isMissingTableError(lbRes.error),
+        error: lbRes.error.message,
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menyimpan profil ke database.',
+    };
   }
 }
 
@@ -344,28 +394,42 @@ export async function upsertLevelProgress(
   records: LevelProgressRecord[],
   updatedRecord: LevelProgressRecord,
   allowCloudWrite = false
-): Promise<void> {
+): Promise<CloudWriteResult> {
   saveLevelProgressLocal(records);
 
   const sb = getSupabaseClient();
-  if (!allowCloudWrite || !sb || !isUuid(userId)) return;
+  if (!allowCloudWrite || !sb || !isUuid(userId)) return { ok: true };
 
   try {
-    await sb.from('level_progress').upsert({
-      user_id: userId,
-      surah_number: updatedRecord.surahNumber,
-      mode: updatedRecord.mode,
-      difficulty: updatedRecord.difficulty,
-      completed: updatedRecord.completed,
-      best_accuracy: updatedRecord.bestAccuracy,
-      stars_earned: updatedRecord.starsEarned,
-      completed_ayahs: updatedRecord.completedAyahs,
-      completed_ayah_numbers: updatedRecord.completedAyahNumbers || [],
-      total_ayahs: updatedRecord.totalAyahs,
-      updated_at: updatedRecord.updatedAt,
-    });
-  } catch {
-    // Local fallback already persisted
+    const { error } = await sb.from('level_progress').upsert(
+      {
+        user_id: userId,
+        surah_number: updatedRecord.surahNumber,
+        mode: updatedRecord.mode,
+        difficulty: updatedRecord.difficulty,
+        completed: updatedRecord.completed,
+        best_accuracy: updatedRecord.bestAccuracy,
+        stars_earned: updatedRecord.starsEarned,
+        completed_ayahs: updatedRecord.completedAyahs,
+        completed_ayah_numbers: updatedRecord.completedAyahNumbers || [],
+        total_ayahs: updatedRecord.totalAyahs,
+        updated_at: updatedRecord.updatedAt,
+      },
+      { onConflict: 'user_id,surah_number,mode,difficulty' }
+    );
+    if (error) {
+      return {
+        ok: false,
+        schemaMissing: isMissingTableError(error),
+        error: error.message,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menyimpan progres surah.',
+    };
   }
 }
 
@@ -384,7 +448,7 @@ export async function saveSrsQueue(
   changedItem?: SrsMurajaahItem,
   removedItemId?: string,
   allowCloudWrite = false
-): Promise<void> {
+): Promise<CloudWriteResult> {
   try {
     localStorage.setItem(STORAGE_KEYS.srs, JSON.stringify(queue));
   } catch {
@@ -392,34 +456,55 @@ export async function saveSrsQueue(
   }
 
   const sb = getSupabaseClient();
-  if (!allowCloudWrite || !sb || !isUuid(userId)) return;
+  if (!allowCloudWrite || !sb || !isUuid(userId)) return { ok: true };
 
   try {
     if (removedItemId) {
-      await sb
+      const { error } = await sb
         .from('srs_murajaah')
         .delete()
         .eq('user_id', userId)
         .eq('item_id', removedItemId);
+      if (error) {
+        return {
+          ok: false,
+          schemaMissing: isMissingTableError(error),
+          error: error.message,
+        };
+      }
     } else if (changedItem) {
-      await sb.from('srs_murajaah').upsert({
-        user_id: userId,
-        item_id: changedItem.id,
-        surah_number: changedItem.surahNumber,
-        surah_name_latin: changedItem.surahNameLatin,
-        ayah_number: changedItem.ayahNumber,
-        arabic: changedItem.arabic,
-        translation_id: changedItem.translationId,
-        audio_url: changedItem.audioUrl,
-        interval_days: changedItem.intervalDays,
-        next_review_at: new Date(changedItem.nextReviewAt).toISOString(),
-        mistake_count: changedItem.mistakeCount,
-        consecutive_correct: changedItem.consecutiveCorrect,
-        last_reviewed_at: new Date(changedItem.lastReviewedAt).toISOString(),
-      });
+      const { error } = await sb.from('srs_murajaah').upsert(
+        {
+          user_id: userId,
+          item_id: changedItem.id,
+          surah_number: changedItem.surahNumber,
+          surah_name_latin: changedItem.surahNameLatin,
+          ayah_number: changedItem.ayahNumber,
+          arabic: changedItem.arabic,
+          translation_id: changedItem.translationId,
+          audio_url: changedItem.audioUrl,
+          interval_days: changedItem.intervalDays,
+          next_review_at: new Date(changedItem.nextReviewAt).toISOString(),
+          mistake_count: changedItem.mistakeCount,
+          consecutive_correct: changedItem.consecutiveCorrect,
+          last_reviewed_at: new Date(changedItem.lastReviewedAt).toISOString(),
+        },
+        { onConflict: 'user_id,item_id' }
+      );
+      if (error) {
+        return {
+          ok: false,
+          schemaMissing: isMissingTableError(error),
+          error: error.message,
+        };
+      }
     }
-  } catch {
-    // Local cache remains synced
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal menyimpan jadwal Muraja\'ah.',
+    };
   }
 }
 
@@ -958,19 +1043,43 @@ async function runSyncTwoWayWithCloudInternal(
         dailyStats: rawCloudDaily as DailyStats | undefined,
       });
 
-      const preferCloudIdentity =
-        !isSameExistingAccount ||
-        (typeof cloudProfileRow.display_name === 'string' &&
-          cloudProfileRow.display_name.trim().length > 0 &&
-          baseProfile.displayName === 'Aisyah');
+      const defaultPlaceholderNames = new Set([
+        '',
+        'aisyah',
+        'hafidz',
+        'sahabat hafidzqu',
+        formatAccountLabel(userEmail).toLowerCase(),
+      ]);
+      const cloudName = String(cloudProfileRow.display_name || '').trim();
+      const localName = String(baseProfile.displayName || '').trim();
+      const cloudIsPlaceholder = defaultPlaceholderNames.has(cloudName.toLowerCase());
+      const localIsPlaceholder = defaultPlaceholderNames.has(localName.toLowerCase());
+
+      let resolvedDisplayName = localName || cloudName || 'Hafidz';
+      if (!isSameExistingAccount) {
+        // Fresh sign-in on another device: prefer cloud name unless cloud is still default placeholder and local is customized
+        if (cloudName && (!cloudIsPlaceholder || localIsPlaceholder)) {
+          resolvedDisplayName = cloudName;
+        }
+      } else {
+        // Same device re-sync: keep local customized name, or adopt non-placeholder cloud name if local is still default
+        if (localIsPlaceholder && cloudName && !cloudIsPlaceholder) {
+          resolvedDisplayName = cloudName;
+        }
+      }
+
+      const mergedClaimedMissions = Array.from(
+        new Set([
+          ...(cloudDaily.claimedMissionIds || []),
+          ...(localDaily.claimedMissionIds || []),
+        ])
+      );
 
       mergedProfile = {
         ...defaults,
         ...baseProfile,
         id: userId,
-        displayName: preferCloudIdentity
-          ? String(cloudProfileRow.display_name || baseProfile.displayName)
-          : baseProfile.displayName,
+        displayName: resolvedDisplayName,
         avatarPresetId: sanitizeAvatarPreset(
           cloudProfileRow.avatar_preset_id ?? baseProfile.avatarPresetId
         ),
@@ -1028,6 +1137,7 @@ async function runSyncTwoWayWithCloudInternal(
             cloudDaily.mutasyabihatSolved,
             localDaily.mutasyabihatSolved
           ),
+          claimedMissionIds: mergedClaimedMissions,
         },
       };
     } else {
@@ -1126,7 +1236,7 @@ async function runSyncTwoWayWithCloudInternal(
     const mergedSrs = Array.from(srsMap.values());
 
     // Persist merged state locally and push back up (approved accounts only)
-    await saveProfile(mergedProfile, mergedSolved, true);
+    const profileWrite = await saveProfile(mergedProfile, mergedSolved, true);
     saveLevelProgressLocal(mergedProgress);
     saveSolvedMutasyabihatLocal(mergedSolved);
     try {
@@ -1135,8 +1245,12 @@ async function runSyncTwoWayWithCloudInternal(
       // Ignore quota
     }
 
+    const pushErrors: string[] = [];
+    if (profileWrite.error) pushErrors.push(profileWrite.error);
+    let pushSchemaMissing = Boolean(profileWrite.schemaMissing);
+
     if (mergedProgress.length > 0) {
-      await sb.from('level_progress').upsert(
+      const progWrite = await sb.from('level_progress').upsert(
         mergedProgress.map((r) => ({
           user_id: userId,
           surah_number: r.surahNumber,
@@ -1149,12 +1263,17 @@ async function runSyncTwoWayWithCloudInternal(
           completed_ayah_numbers: r.completedAyahNumbers || [],
           total_ayahs: r.totalAyahs,
           updated_at: r.updatedAt,
-        }))
+        })),
+        { onConflict: 'user_id,surah_number,mode,difficulty' }
       );
+      if (progWrite.error) {
+        pushErrors.push(`level_progress: ${progWrite.error.message}`);
+        pushSchemaMissing = pushSchemaMissing || isMissingTableError(progWrite.error);
+      }
     }
 
     if (mergedSrs.length > 0) {
-      await sb.from('srs_murajaah').upsert(
+      const srsWrite = await sb.from('srs_murajaah').upsert(
         mergedSrs.map((item) => ({
           user_id: userId,
           item_id: item.id,
@@ -1169,12 +1288,21 @@ async function runSyncTwoWayWithCloudInternal(
           mistake_count: item.mistakeCount,
           consecutive_correct: item.consecutiveCorrect,
           last_reviewed_at: new Date(item.lastReviewedAt).toISOString(),
-        }))
+        })),
+        { onConflict: 'user_id,item_id' }
       );
+      if (srsWrite.error) {
+        pushErrors.push(`srs_murajaah: ${srsWrite.error.message}`);
+        pushSchemaMissing = pushSchemaMissing || isMissingTableError(srsWrite.error);
+      }
     }
 
+    const combinedPushError = pushErrors.length > 0 ? Array.from(new Set(pushErrors)).join(' | ') : undefined;
+
     return {
-      synced: true,
+      synced: !combinedPushError,
+      schemaMissing: pushSchemaMissing,
+      syncError: combinedPushError,
       approvalStatus: 'approved',
       role: rawRole,
       profile: mergedProfile,
@@ -1533,17 +1661,20 @@ export async function submitMabarChallengeScore(params: {
     if (cleanCode.length < 4 || cleanCode.length > 12) {
       return { ok: false, error: 'Kode ruang tantangan tidak valid.' };
     }
-    const { error } = await sb.from('mabar_entries').upsert({
-      challenge_code: cleanCode,
-      user_id: params.userId,
-      display_name: params.displayName.trim().slice(0, 40) || 'Peserta',
-      avatar_preset_id: sanitizeAvatarPreset(params.avatarPresetId),
-      accuracy: Math.min(100, Math.max(0, Math.round(params.accuracy))),
-      duration_sec: Math.max(1, Math.round(params.durationSec)),
-      xp_earned: Math.max(0, Math.round(params.xpEarned)),
-      stars_earned: Math.min(3, Math.max(0, Math.round(params.starsEarned))),
-      completed_at: new Date().toISOString(),
-    });
+    const { error } = await sb.from('mabar_entries').upsert(
+      {
+        challenge_code: cleanCode,
+        user_id: params.userId,
+        display_name: params.displayName.trim().slice(0, 40) || 'Peserta',
+        avatar_preset_id: sanitizeAvatarPreset(params.avatarPresetId),
+        accuracy: Math.min(100, Math.max(0, Math.round(params.accuracy))),
+        duration_sec: Math.max(1, Math.round(params.durationSec)),
+        xp_earned: Math.max(0, Math.round(params.xpEarned)),
+        stars_earned: Math.min(3, Math.max(0, Math.round(params.starsEarned))),
+        completed_at: new Date().toISOString(),
+      },
+      { onConflict: 'challenge_code,user_id' }
+    );
 
     if (error) {
       return { ok: false, error: error.message };

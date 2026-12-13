@@ -57,6 +57,84 @@ alter table public.profiles add column if not exists solved_mutasyabihat text[] 
 alter table public.profiles add column if not exists created_at timestamptz not null default now();
 alter table public.profiles add column if not exists updated_at timestamptz not null default now();
 
+-- Bersihkan check constraint lama & kolom NOT NULL lama yang tidak dipakai pada tabel profiles
+do $$
+declare
+  c record;
+  col record;
+  expected_cols text[] := array[
+    'id', 'email', 'display_name', 'role', 'approval_status',
+    'avatar_preset_id', 'avatar_photo_url', 'age_mode', 'qari',
+    'arabic_font_family', 'arabic_font_size', 'all_juz_unlocked',
+    'sound_enabled', 'streak_days', 'last_active_date', 'xp', 'stars',
+    'words_mastered', 'total_attempts', 'correct_attempts',
+    'daily_stats', 'solved_mutasyabihat', 'created_at', 'updated_at'
+  ];
+begin
+  for c in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and contype = 'c'
+  loop
+    execute format('alter table public.profiles drop constraint if exists %I', c.conname);
+  end loop;
+
+  for col in
+    select a.attname
+    from pg_attribute a
+    where a.attrelid = 'public.profiles'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and a.attnotnull
+      and a.attidentity = ''
+      and a.attgenerated = ''
+      and not (a.attname = any(expected_cols))
+      and not exists (
+        select 1
+        from pg_constraint con
+        where con.conrelid = a.attrelid
+          and con.contype = 'p'
+          and a.attnum = any(con.conkey)
+      )
+  loop
+    execute format('alter table public.profiles alter column %I drop not null', col.attname);
+  end loop;
+end $$;
+
+-- Selaraskan nilai default & data lama agar sesuai skema terbaru
+alter table public.profiles alter column age_mode set default 'dewasa';
+update public.profiles
+set age_mode = 'dewasa'
+where age_mode is null or age_mode not in ('anak', 'remaja', 'dewasa');
+
+update public.profiles
+set qari = 'ar.husary'
+where qari is null or qari not in ('ar.husary', 'ar.alafasy');
+
+update public.profiles
+set arabic_font_family = 'amiri'
+where arabic_font_family is null or arabic_font_family not in ('amiri', 'scheherazade');
+
+update public.profiles
+set arabic_font_size = least(44, greatest(24, coalesce(arabic_font_size, 32)));
+
+update public.profiles
+set role = 'member'
+where role is null or role not in ('member', 'admin');
+
+update public.profiles
+set approval_status = 'pending'
+where approval_status is null or approval_status not in ('pending', 'approved', 'rejected');
+
+alter table public.profiles
+  add constraint profiles_role_check check (role in ('member', 'admin')),
+  add constraint profiles_approval_status_check check (approval_status in ('pending', 'approved', 'rejected')),
+  add constraint profiles_age_mode_check check (age_mode in ('anak', 'remaja', 'dewasa')),
+  add constraint profiles_qari_check check (qari in ('ar.husary', 'ar.alafasy')),
+  add constraint profiles_arabic_font_family_check check (arabic_font_family in ('amiri', 'scheherazade')),
+  add constraint profiles_arabic_font_size_check check (arabic_font_size between 24 and 44);
+
 -- Helper SECURITY DEFINER untuk cek admin & status disetujui tanpa rekursi RLS
 create or replace function public.is_admin_user()
 returns boolean
@@ -237,6 +315,47 @@ alter table public.leaderboard_entries add column if not exists streak_days inte
 alter table public.leaderboard_entries add column if not exists words_mastered integer not null default 0;
 alter table public.leaderboard_entries add column if not exists updated_at timestamptz not null default now();
 
+do $$
+declare
+  c record;
+  col record;
+  expected_cols text[] := array[
+    'user_id', 'display_name', 'avatar_preset_id', 'avatar_photo_url',
+    'xp', 'streak_days', 'words_mastered', 'updated_at'
+  ];
+begin
+  for c in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.leaderboard_entries'::regclass
+      and contype = 'c'
+  loop
+    execute format('alter table public.leaderboard_entries drop constraint if exists %I', c.conname);
+  end loop;
+
+  for col in
+    select a.attname
+    from pg_attribute a
+    where a.attrelid = 'public.leaderboard_entries'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and a.attnotnull
+      and a.attidentity = ''
+      and a.attgenerated = ''
+      and not (a.attname = any(expected_cols))
+      and not exists (
+        select 1
+        from pg_constraint con
+        where con.conrelid = a.attrelid
+          and con.contype = 'p'
+          and a.attnum = any(con.conkey)
+      )
+  loop
+    execute format('alter table public.leaderboard_entries alter column %I drop not null', col.attname);
+  end loop;
+end $$;
+
+create unique index if not exists idx_leaderboard_user_id_unique on public.leaderboard_entries (user_id);
 create index if not exists idx_leaderboard_xp on public.leaderboard_entries (xp desc);
 
 alter table public.leaderboard_entries enable row level security;
@@ -273,6 +392,9 @@ create table if not exists public.level_progress (
   primary key (user_id, surah_number, mode, difficulty)
 );
 
+alter table public.level_progress add column if not exists surah_number integer not null default 1;
+alter table public.level_progress add column if not exists mode text not null default 'susun_ayat';
+alter table public.level_progress add column if not exists difficulty integer not null default 1;
 alter table public.level_progress add column if not exists completed boolean not null default false;
 alter table public.level_progress add column if not exists best_accuracy integer not null default 0;
 alter table public.level_progress add column if not exists stars_earned integer not null default 0;
@@ -280,6 +402,68 @@ alter table public.level_progress add column if not exists completed_ayahs integ
 alter table public.level_progress add column if not exists completed_ayah_numbers integer[] not null default '{}';
 alter table public.level_progress add column if not exists total_ayahs integer not null default 1;
 alter table public.level_progress add column if not exists updated_at timestamptz not null default now();
+
+do $$
+declare
+  c record;
+  col record;
+  expected_cols text[] := array[
+    'user_id', 'surah_number', 'mode', 'difficulty', 'completed',
+    'best_accuracy', 'stars_earned', 'completed_ayahs',
+    'completed_ayah_numbers', 'total_ayahs', 'updated_at'
+  ];
+begin
+  for c in
+    select con.conname
+    from pg_constraint con
+    where con.conrelid = 'public.level_progress'::regclass
+      and con.contype = 'c'
+  loop
+    execute format('alter table public.level_progress drop constraint if exists %I', c.conname);
+  end loop;
+
+  -- Lepas PRIMARY KEY lama jika menyertakan kolom lama (mis. juz_num / surah_num)
+  for c in
+    select con.conname
+    from pg_constraint con
+    where con.conrelid = 'public.level_progress'::regclass
+      and con.contype = 'p'
+      and exists (
+        select 1
+        from unnest(con.conkey) as k(attnum)
+        join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.attnum
+        where not (a.attname = any(expected_cols))
+      )
+  loop
+    execute format('alter table public.level_progress drop constraint if exists %I', c.conname);
+  end loop;
+
+  -- Hapus NOT NULL pada seluruh kolom lama yang tidak dipakai (mis. juz_num)
+  for col in
+    select a.attname
+    from pg_attribute a
+    where a.attrelid = 'public.level_progress'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and a.attnotnull
+      and a.attidentity = ''
+      and a.attgenerated = ''
+      and not (a.attname = any(expected_cols))
+  loop
+    execute format('alter table public.level_progress alter column %I drop not null', col.attname);
+  end loop;
+end $$;
+
+delete from public.level_progress a
+using public.level_progress b
+where a.ctid < b.ctid
+  and a.user_id = b.user_id
+  and a.surah_number = b.surah_number
+  and a.mode = b.mode
+  and a.difficulty = b.difficulty;
+
+create unique index if not exists idx_level_progress_conflict
+  on public.level_progress (user_id, surah_number, mode, difficulty);
 
 alter table public.level_progress enable row level security;
 
@@ -307,7 +491,10 @@ create table if not exists public.srs_murajaah (
   primary key (user_id, item_id)
 );
 
+alter table public.srs_murajaah add column if not exists item_id text not null default '';
+alter table public.srs_murajaah add column if not exists surah_number integer not null default 1;
 alter table public.srs_murajaah add column if not exists surah_name_latin text not null default '';
+alter table public.srs_murajaah add column if not exists ayah_number integer not null default 1;
 alter table public.srs_murajaah add column if not exists arabic text not null default '';
 alter table public.srs_murajaah add column if not exists translation_id text not null default '';
 alter table public.srs_murajaah add column if not exists audio_url text not null default '';
@@ -316,6 +503,66 @@ alter table public.srs_murajaah add column if not exists next_review_at timestam
 alter table public.srs_murajaah add column if not exists mistake_count integer not null default 1;
 alter table public.srs_murajaah add column if not exists consecutive_correct integer not null default 0;
 alter table public.srs_murajaah add column if not exists last_reviewed_at timestamptz not null default now();
+
+do $$
+declare
+  c record;
+  col record;
+  expected_cols text[] := array[
+    'user_id', 'item_id', 'surah_number', 'surah_name_latin', 'ayah_number',
+    'arabic', 'translation_id', 'audio_url', 'interval_days',
+    'next_review_at', 'mistake_count', 'consecutive_correct', 'last_reviewed_at'
+  ];
+begin
+  for c in
+    select con.conname
+    from pg_constraint con
+    where con.conrelid = 'public.srs_murajaah'::regclass
+      and con.contype = 'c'
+  loop
+    execute format('alter table public.srs_murajaah drop constraint if exists %I', c.conname);
+  end loop;
+
+  -- Lepas PRIMARY KEY lama jika menyertakan kolom lama (mis. surah_num / ayah_num)
+  for c in
+    select con.conname
+    from pg_constraint con
+    where con.conrelid = 'public.srs_murajaah'::regclass
+      and con.contype = 'p'
+      and exists (
+        select 1
+        from unnest(con.conkey) as k(attnum)
+        join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.attnum
+        where not (a.attname = any(expected_cols))
+      )
+  loop
+    execute format('alter table public.srs_murajaah drop constraint if exists %I', c.conname);
+  end loop;
+
+  -- Hapus NOT NULL pada seluruh kolom lama yang tidak dipakai (mis. surah_num / ayah_num)
+  for col in
+    select a.attname
+    from pg_attribute a
+    where a.attrelid = 'public.srs_murajaah'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and a.attnotnull
+      and a.attidentity = ''
+      and a.attgenerated = ''
+      and not (a.attname = any(expected_cols))
+  loop
+    execute format('alter table public.srs_murajaah alter column %I drop not null', col.attname);
+  end loop;
+end $$;
+
+delete from public.srs_murajaah a
+using public.srs_murajaah b
+where a.ctid < b.ctid
+  and a.user_id = b.user_id
+  and a.item_id = b.item_id;
+
+create unique index if not exists idx_srs_murajaah_conflict
+  on public.srs_murajaah (user_id, item_id);
 
 alter table public.srs_murajaah enable row level security;
 

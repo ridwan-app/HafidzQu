@@ -24,7 +24,6 @@ import {
 import {
   AccountApprovalStatus,
   AdminUserRecord,
-  AgeMode,
   ArabicFontFamily,
   CloudAuthUser,
   QariId,
@@ -558,30 +557,6 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
           </div>
 
           <div className="space-y-2.5 pt-3 border-t border-[#E6F0EE]">
-            <h2 className="text-sm font-black text-slate-900">Gaya Bahasa Panduan</h2>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'anak', label: 'Anak' },
-                  { id: 'remaja', label: 'Remaja' },
-                  { id: 'dewasa', label: 'Dewasa' },
-                ] as Array<{ id: AgeMode; label: string }>
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onUpdateProfile({ ageMode: m.id })}
-                  className={`min-h-[40px] px-2 py-1.5 text-xs font-extrabold ${
-                    profile.ageMode === m.id ? theme.tileSelected : theme.tileBtn
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2.5 pt-3 border-t border-[#E6F0EE]">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-extrabold text-slate-900">Efek Suara Latihan</p>
@@ -715,7 +690,7 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
                   </p>
                 )}
 
-                {cloudSyncError && !cloudSchemaMissing && (
+                {cloudSyncError && (
                   <p className="text-[11.5px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5 leading-snug">
                     Kendala sinkronisasi database: {cloudSyncError}
                   </p>
