@@ -56,7 +56,7 @@ interface StatistikViewProps {
   isSyncingCloud: boolean;
   cloudSchemaMissing: boolean;
   cloudSyncError: string | null;
-  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>, immediate?: boolean) => void;
   onManualSyncCloud: () => Promise<{
     approvalStatus: AccountApprovalStatus;
     role: 'member' | 'admin';
@@ -523,6 +523,12 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
               type="text"
               value={profile.displayName}
               onChange={(e) => onUpdateProfile({ displayName: e.target.value })}
+              onBlur={(e) => {
+                const cleaned = e.target.value.trim();
+                if (cleaned) {
+                  onUpdateProfile({ displayName: cleaned }, true);
+                }
+              }}
               placeholder="Masukkan nama Anda"
               className={`w-full min-h-[44px] px-3.5 py-2 text-sm font-bold ${theme.inputField}`}
             />

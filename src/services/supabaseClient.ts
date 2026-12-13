@@ -435,9 +435,14 @@ export async function saveProfile(
   allowCloudWrite = false
 ): Promise<CloudWriteResult> {
   ensureLegacyStorageMigrated();
+  const updatedAtIso = profile.updatedAt || new Date().toISOString();
+  const profileWithTimestamp: UserProfile = { ...profile, updatedAt: updatedAtIso };
   const scopeUserId = isUuid(profile.id) ? profile.id : null;
   try {
-    localStorage.setItem(getScopedKeys(scopeUserId).profile, JSON.stringify(profile));
+    localStorage.setItem(
+      getScopedKeys(scopeUserId).profile,
+      JSON.stringify(profileWithTimestamp)
+    );
   } catch {
     // Ignore localStorage quota
   }
@@ -451,7 +456,7 @@ export async function saveProfile(
     const safeName = (profile.displayName || 'Hafidz').trim().slice(0, 40) || 'Hafidz';
     const safePreset = sanitizeAvatarPreset(profile.avatarPresetId);
     const safePhoto = sanitizeAvatarPhoto(profile.avatarPhotoUrl);
-    const nowIso = new Date().toISOString();
+    const nowIso = updatedAtIso;
 
     const safeQari = profile.qari === 'ar.alafasy' ? 'ar.alafasy' : 'ar.husary';
     const safeFontFamily =
@@ -1287,9 +1292,22 @@ async function runSyncTwoWayWithCloudInternal(
     const isSameExistingAccount = hasExistingLocalBucket && localState.profile.id === userId;
     const defaults = createDefaultProfile({ id: userId });
 
+    const cloudUpdatedAtRaw =
+      typeof cloudProfileRow?.updated_at === 'string' && cloudProfileRow.updated_at
+        ? cloudProfileRow.updated_at
+        : '';
+    const cloudUpdatedMs = cloudUpdatedAtRaw ? Date.parse(cloudUpdatedAtRaw) || 0 : 0;
+    const localUpdatedMs =
+      isSameExistingAccount && typeof baseProfile.updatedAt === 'string' && baseProfile.updatedAt
+        ? Date.parse(baseProfile.updatedAt) || 0
+        : 0;
+    // Cloud is authoritative unless this exact account has strictly newer unsynced local edits (>1.5s)
+    const localIsNewer = isSameExistingAccount && localUpdatedMs > cloudUpdatedMs + 1500;
+    let shouldPushToCloud = localIsNewer;
+
     // Merge profile strictly within THIS account's own cloud + own local bucket (never another account/guest)
     let mergedProfile: UserProfile;
-    let mergedSolved: string[] = isSameExistingAccount ? [...localState.solvedMutasyabihat] : [];
+    let mergedSolved: string[] = localIsNewer ? [...localState.solvedMutasyabihat] : [];
 
     if (cloudProfileRow) {
       const cloudXp = Math.max(0, Number(cloudProfileRow.xp) || 0);
@@ -1299,7 +1317,7 @@ async function runSyncTwoWayWithCloudInternal(
       const cloudSolved = Array.isArray(cloudProfileRow.solved_mutasyabihat)
         ? (cloudProfileRow.solved_mutasyabihat as string[]).filter((s) => typeof s === 'string')
         : [];
-      mergedSolved = isSameExistingAccount
+      mergedSolved = localIsNewer
         ? Array.from(new Set([...cloudSolved, ...localState.solvedMutasyabihat]))
         : cloudSolved;
 
@@ -1327,16 +1345,17 @@ async function runSyncTwoWayWithCloudInternal(
 
       let resolvedDisplayName =
         cloudName || authDisplayName || formatAccountLabel(userEmail) || 'Hafidz';
-      if (isSameExistingAccount) {
+      if (localIsNewer) {
         resolvedDisplayName = localName || cloudName || 'Hafidz';
         if (localIsPlaceholder && cloudName && !cloudIsPlaceholder) {
           resolvedDisplayName = cloudName;
         }
       } else if (cloudIsPlaceholder && authDisplayName) {
         resolvedDisplayName = authDisplayName;
+        shouldPushToCloud = true;
       }
 
-      const mergedClaimedMissions = isSameExistingAccount
+      const mergedClaimedMissions = localIsNewer
         ? Array.from(
             new Set([
               ...(cloudDaily.claimedMissionIds || []),
@@ -1344,42 +1363,46 @@ async function runSyncTwoWayWithCloudInternal(
             ])
           )
         : cloudDaily.claimedMissionIds || [];
-      const mergedActiveDates = isSameExistingAccount
+      const mergedActiveDates = localIsNewer
         ? sanitizeActiveDates([
             ...(cloudDaily.activeDates || []),
             ...(localDaily.activeDates || []),
           ])
         : sanitizeActiveDates(cloudDaily.activeDates || []);
-      const mergedLastSession = isSameExistingAccount
+      const mergedLastSession = localIsNewer
         ? cloudDaily.lastSession && localDaily.lastSession
           ? cloudDaily.lastSession.updatedAt >= localDaily.lastSession.updatedAt
             ? cloudDaily.lastSession
             : localDaily.lastSession
           : cloudDaily.lastSession || localDaily.lastSession
         : cloudDaily.lastSession;
-      const mergedDailyTarget = isSameExistingAccount
+      const mergedDailyTarget = localIsNewer
         ? localDaily.dailyTargetAyahs ?? cloudDaily.dailyTargetAyahs ?? 5
         : cloudDaily.dailyTargetAyahs ?? 5;
-      const mergedWeeklyTargetDays = isSameExistingAccount
+      const mergedWeeklyTargetDays = localIsNewer
         ? localDaily.weeklyTargetDays ?? cloudDaily.weeklyTargetDays ?? 7
         : cloudDaily.weeklyTargetDays ?? 7;
-      const mergedTargetSurah = isSameExistingAccount
+      const mergedTargetSurah = localIsNewer
         ? localDaily.targetSurahNumber ?? cloudDaily.targetSurahNumber
         : cloudDaily.targetSurahNumber;
 
-      const resolvedPhoto = isSameExistingAccount
-        ? sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url) ??
-          sanitizeAvatarPhoto(baseProfile.avatarPhotoUrl)
+      const resolvedPhoto = localIsNewer
+        ? sanitizeAvatarPhoto(baseProfile.avatarPhotoUrl)
         : sanitizeAvatarPhoto(cloudProfileRow.avatar_photo_url);
+
+      const resolvedUpdatedAt = localIsNewer
+        ? baseProfile.updatedAt || new Date().toISOString()
+        : cloudUpdatedAtRaw || new Date().toISOString();
 
       mergedProfile = {
         ...defaults,
-        ...(isSameExistingAccount ? baseProfile : {}),
+        ...(localIsNewer ? baseProfile : {}),
         id: userId,
         displayName: resolvedDisplayName,
         avatarPresetId: sanitizeAvatarPreset(
-          cloudProfileRow.avatar_preset_id ??
-            (isSameExistingAccount ? baseProfile.avatarPresetId : 'ikhwan_peci')
+          localIsNewer
+            ? baseProfile.avatarPresetId ?? cloudProfileRow.avatar_preset_id
+            : cloudProfileRow.avatar_preset_id ?? 'ikhwan_peci'
         ),
         avatarPhotoUrl: resolvedPhoto,
         ageMode:
@@ -1388,55 +1411,59 @@ async function runSyncTwoWayWithCloudInternal(
           cloudProfileRow.age_mode === 'dewasa'
             ? cloudProfileRow.age_mode
             : baseProfile.ageMode,
-        qari:
-          cloudProfileRow.qari === 'ar.husary' || cloudProfileRow.qari === 'ar.alafasy'
-            ? cloudProfileRow.qari
-            : baseProfile.qari,
-        arabicFontFamily:
-          cloudProfileRow.arabic_font_family === 'amiri' ||
-          cloudProfileRow.arabic_font_family === 'scheherazade'
-            ? cloudProfileRow.arabic_font_family
-            : baseProfile.arabicFontFamily,
-        arabicFontSize: Math.min(
-          44,
-          Math.max(24, Number(cloudProfileRow.arabic_font_size) || baseProfile.arabicFontSize)
-        ),
-        allJuzUnlocked: Boolean(cloudProfileRow.all_juz_unlocked || baseProfile.allJuzUnlocked),
-        soundEnabled:
-          typeof cloudProfileRow.sound_enabled === 'boolean'
-            ? cloudProfileRow.sound_enabled
-            : baseProfile.soundEnabled,
-        streakDays: isSameExistingAccount
+        qari: localIsNewer
+          ? baseProfile.qari
+          : cloudProfileRow.qari === 'ar.husary' || cloudProfileRow.qari === 'ar.alafasy'
+          ? cloudProfileRow.qari
+          : 'ar.husary',
+        arabicFontFamily: localIsNewer
+          ? baseProfile.arabicFontFamily
+          : cloudProfileRow.arabic_font_family === 'amiri' ||
+            cloudProfileRow.arabic_font_family === 'scheherazade'
+          ? cloudProfileRow.arabic_font_family
+          : 'amiri',
+        arabicFontSize: localIsNewer
+          ? Math.min(44, Math.max(24, Number(baseProfile.arabicFontSize) || 32))
+          : Math.min(44, Math.max(24, Number(cloudProfileRow.arabic_font_size) || 32)),
+        allJuzUnlocked: localIsNewer
+          ? Boolean(baseProfile.allJuzUnlocked || cloudProfileRow.all_juz_unlocked)
+          : Boolean(cloudProfileRow.all_juz_unlocked),
+        soundEnabled: localIsNewer
+          ? Boolean(baseProfile.soundEnabled)
+          : typeof cloudProfileRow.sound_enabled === 'boolean'
+          ? cloudProfileRow.sound_enabled
+          : true,
+        streakDays: localIsNewer
           ? Math.max(cloudStreak, baseProfile.streakDays)
           : cloudStreak,
-        lastActiveDate: isSameExistingAccount
+        lastActiveDate: localIsNewer
           ? String(cloudProfileRow.last_active_date || '') > (baseProfile.lastActiveDate || '')
             ? String(cloudProfileRow.last_active_date)
             : baseProfile.lastActiveDate
           : String(cloudProfileRow.last_active_date || getTodayDateString()),
-        xp: isSameExistingAccount ? Math.max(cloudXp, baseProfile.xp) : cloudXp,
-        stars: isSameExistingAccount ? Math.max(cloudStars, baseProfile.stars) : cloudStars,
-        wordsMastered: isSameExistingAccount
+        xp: localIsNewer ? Math.max(cloudXp, baseProfile.xp) : cloudXp,
+        stars: localIsNewer ? Math.max(cloudStars, baseProfile.stars) : cloudStars,
+        wordsMastered: localIsNewer
           ? Math.max(cloudWords, baseProfile.wordsMastered)
           : cloudWords,
-        totalAttempts: isSameExistingAccount
+        totalAttempts: localIsNewer
           ? Math.max(Number(cloudProfileRow.total_attempts) || 0, baseProfile.totalAttempts)
           : Math.max(0, Number(cloudProfileRow.total_attempts) || 0),
-        correctAttempts: isSameExistingAccount
+        correctAttempts: localIsNewer
           ? Math.max(Number(cloudProfileRow.correct_attempts) || 0, baseProfile.correctAttempts)
           : Math.max(0, Number(cloudProfileRow.correct_attempts) || 0),
         dailyStats: {
           date: getTodayDateString(),
-          sessionsCompleted: isSameExistingAccount
+          sessionsCompleted: localIsNewer
             ? Math.max(cloudDaily.sessionsCompleted, localDaily.sessionsCompleted)
             : cloudDaily.sessionsCompleted,
-          ayahsCompleted: isSameExistingAccount
+          ayahsCompleted: localIsNewer
             ? Math.max(cloudDaily.ayahsCompleted || 0, localDaily.ayahsCompleted || 0)
             : cloudDaily.ayahsCompleted || 0,
-          wordsMastered: isSameExistingAccount
+          wordsMastered: localIsNewer
             ? Math.max(cloudDaily.wordsMastered, localDaily.wordsMastered)
             : cloudDaily.wordsMastered,
-          mutasyabihatSolved: isSameExistingAccount
+          mutasyabihatSolved: localIsNewer
             ? Math.max(cloudDaily.mutasyabihatSolved, localDaily.mutasyabihatSolved)
             : cloudDaily.mutasyabihatSolved,
           claimedMissionIds: mergedClaimedMissions,
@@ -1446,9 +1473,14 @@ async function runSyncTwoWayWithCloudInternal(
           activeDates: mergedActiveDates,
           lastSession: mergedLastSession,
         },
+        updatedAt: resolvedUpdatedAt,
       };
     } else {
-      mergedProfile = baseProfile;
+      mergedProfile = {
+        ...baseProfile,
+        updatedAt: baseProfile.updatedAt || new Date().toISOString(),
+      };
+      shouldPushToCloud = true;
     }
 
     // Merge level_progress by (surahNumber, mode, difficulty) taking union of completedAyahNumbers
@@ -1470,7 +1502,7 @@ async function runSyncTwoWayWithCloudInternal(
       : [];
 
     const normalizedCloudProgress = normalizeLevelProgressRecords(cloudProgressRaw);
-    const progressSource = isSameExistingAccount
+    const progressSource = localIsNewer
       ? [...normalizedCloudProgress, ...localState.progressRecords]
       : normalizedCloudProgress;
     const progressMap = new Map<string, LevelProgressRecord>();
@@ -1536,7 +1568,7 @@ async function runSyncTwoWayWithCloudInternal(
         })
       : [];
 
-    const srsSource = isSameExistingAccount ? [...cloudSrs, ...localState.srsQueue] : cloudSrs;
+    const srsSource = localIsNewer ? [...cloudSrs, ...localState.srsQueue] : cloudSrs;
     const srsMap = new Map<string, SrsMurajaahItem>();
     for (const item of srsSource) {
       const existing = srsMap.get(item.id);
@@ -1546,8 +1578,9 @@ async function runSyncTwoWayWithCloudInternal(
     }
     const mergedSrs = Array.from(srsMap.values());
 
-    // Persist merged state strictly inside THIS user's local bucket and push back up (approved accounts only)
-    const profileWrite = await saveProfile(mergedProfile, mergedSolved, true);
+    // Always cache the resolved state strictly inside THIS user's local bucket.
+    // Only push back to cloud when local edits are strictly newer (prevents stale browsers from overwriting newer cloud edits).
+    const profileWrite = await saveProfile(mergedProfile, mergedSolved, shouldPushToCloud);
     saveLevelProgressLocal(mergedProgress, userId);
     saveSolvedMutasyabihatLocal(mergedSolved, userId);
     try {
@@ -1560,7 +1593,7 @@ async function runSyncTwoWayWithCloudInternal(
     if (profileWrite.error) pushErrors.push(profileWrite.error);
     let pushSchemaMissing = Boolean(profileWrite.schemaMissing);
 
-    if (mergedProgress.length > 0) {
+    if (shouldPushToCloud && mergedProgress.length > 0) {
       const progWrite = await sb.from('level_progress').upsert(
         mergedProgress.map((r) => ({
           user_id: userId,
@@ -1583,7 +1616,7 @@ async function runSyncTwoWayWithCloudInternal(
       }
     }
 
-    if (mergedSrs.length > 0) {
+    if (shouldPushToCloud && mergedSrs.length > 0) {
       const srsWrite = await sb.from('srs_murajaah').upsert(
         mergedSrs.map((item) => ({
           user_id: userId,
@@ -2028,6 +2061,7 @@ export async function resetAllUserProgress(
       activeDates: [],
       lastSession: undefined,
     },
+    updatedAt: new Date().toISOString(),
   };
 
   const scopeUserId = isUuid(resetProfile.id) ? resetProfile.id : null;

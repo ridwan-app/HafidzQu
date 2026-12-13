@@ -86,6 +86,7 @@ export interface UserProfile {
   totalAttempts: number;
   correctAttempts: number;
   dailyStats?: DailyStats;
+  updatedAt?: string;
 }
 
 export interface SurahMeta {
