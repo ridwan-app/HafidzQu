@@ -78,7 +78,7 @@ function getGeminiClient(): GoogleGenAI | null {
     apiKey,
     httpOptions: {
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'HafidzQu/1.0',
       },
     },
   });
@@ -404,6 +404,24 @@ async function startServer() {
     res.setHeader(
       'Content-Disposition',
       'attachment; filename="HafidzQu_Brief_Promosi_Lengkap.docx"'
+    );
+    res.sendFile(filePath);
+  });
+
+  app.get('/api/download-video', (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'HafidzQu_Video_Promo.mp4'),
+      path.resolve(__dirname, 'dist', 'HafidzQu_Video_Promo.mp4'),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'File video promosi belum tersedia.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="HafidzQu_Video_Promo.mp4"'
     );
     res.sendFile(filePath);
   });

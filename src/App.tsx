@@ -480,6 +480,8 @@ export default function App() {
 
   const handleClaimMission = useCallback(
     (missionId: string, rewardStars: number) => {
+      const mission = dailyMissions.find((m) => m.id === missionId);
+      if (!mission || mission.current < mission.target || mission.claimed) return;
       if (claimedMissions.includes(missionId)) return;
       const nextClaimed = [...claimedMissions, missionId];
       setClaimedMissions(nextClaimed);
@@ -494,7 +496,7 @@ export default function App() {
         },
       });
     },
-    [claimedMissions, profile, authUser?.id, updateProfile]
+    [dailyMissions, claimedMissions, profile, authUser?.id, updateProfile]
   );
 
   const handleResetAllProgress = useCallback(async () => {
@@ -794,6 +796,15 @@ export default function App() {
   const handleSolveMutasyabihat = useCallback(
     (challengeId: string, isCorrect: boolean) => {
       const targetUserId = isApprovedAccount && authUser?.id ? authUser.id : profile.id;
+      const scopeId = authUser?.id ?? null;
+      let nextSolvedForCloud: string[] | undefined;
+
+      if (isCorrect && !solvedMutasyabihat.includes(challengeId)) {
+        nextSolvedForCloud = [...solvedMutasyabihat, challengeId];
+        setSolvedMutasyabihat(nextSolvedForCloud);
+        saveSolvedMutasyabihatLocal(nextSolvedForCloud, scopeId);
+      }
+
       setProfile((prev) => {
         const streak = computeNextStreak(prev);
         const daily = getNormalizedDailyStats(prev);
@@ -815,30 +826,13 @@ export default function App() {
               .slice(-45),
           },
         };
-        saveProfile(next, undefined, isApprovedAccount)
+        saveProfile(next, nextSolvedForCloud, isApprovedAccount)
           .then(handleCloudWriteOutcome)
           .catch(() => {});
         return next;
       });
-
-      if (isCorrect) {
-        const scopeId = authUser?.id ?? null;
-        setSolvedMutasyabihat((prev) => {
-          if (prev.includes(challengeId)) return prev;
-          const next = [...prev, challengeId];
-          saveSolvedMutasyabihatLocal(next, scopeId);
-          saveProfile(
-            { ...loadProfileLocal(scopeId), id: targetUserId },
-            next,
-            isApprovedAccount
-          )
-            .then(handleCloudWriteOutcome)
-            .catch(() => {});
-          return next;
-        });
-      }
     },
-    [profile.id, authUser?.id, isApprovedAccount, handleCloudWriteOutcome]
+    [profile.id, authUser?.id, isApprovedAccount, solvedMutasyabihat, handleCloudWriteOutcome]
   );
 
   // Full-focus Learning Session (responsive full viewport for mobile, tablet & desktop)

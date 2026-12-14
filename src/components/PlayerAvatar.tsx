@@ -18,8 +18,12 @@ export const AVATAR_PRESETS: Array<{
 ];
 
 export function resolveAvatarSrc(profile: Pick<UserProfile, 'avatarPhotoUrl' | 'avatarPresetId'>): string {
-  if (profile.avatarPhotoUrl) {
-    return profile.avatarPhotoUrl;
+  const rawUrl = typeof profile.avatarPhotoUrl === 'string' ? profile.avatarPhotoUrl.trim() : '';
+  if (
+    rawUrl &&
+    (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawUrl) || /^https:\/\//i.test(rawUrl))
+  ) {
+    return rawUrl;
   }
   const preset = AVATAR_PRESETS.find((p) => p.id === profile.avatarPresetId);
   return preset ? preset.src : AVATAR_PRESETS[0].src;

@@ -6,6 +6,7 @@ import {
   Clock,
   Cloud,
   Download,
+  Film,
   Loader2,
   Lock,
   LogIn,
@@ -302,6 +303,7 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
   const filteredAdminUsers = adminUsers.filter((u) => u.approvalStatus === adminFilter);
 
   const [downloadingBrief, setDownloadingBrief] = useState(false);
+  const [downloadingVideo, setDownloadingVideo] = useState(false);
 
   const handleDownloadPromoBrief = async () => {
     if (downloadingBrief) return;
@@ -329,6 +331,35 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
       });
     } finally {
       setDownloadingBrief(false);
+    }
+  };
+
+  const handleDownloadPromoVideo = async () => {
+    if (downloadingVideo) return;
+    setDownloadingVideo(true);
+    try {
+      const response = await fetch('/api/download-video', {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error('Gagal mengunduh video promosi.');
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = 'HafidzQu_Video_Promo.mp4';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch {
+      setAdminFeedback({
+        ok: false,
+        message: 'Gagal mengunduh video promosi. Coba segarkan halaman lalu ulangi.',
+      });
+    } finally {
+      setDownloadingVideo(false);
     }
   };
 
@@ -394,7 +425,20 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
               <ShieldCheck className="w-4 h-4 text-indigo-600" />
               <span>Panel Persetujuan Admin</span>
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleDownloadPromoVideo()}
+                disabled={downloadingVideo}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs font-extrabold text-sky-800 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {downloadingVideo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Film className="w-3.5 h-3.5" />
+                )}
+                <span>Unduh Video (.mp4)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDownloadPromoBrief()}
