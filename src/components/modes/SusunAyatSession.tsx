@@ -241,35 +241,77 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     setAyahHadMistake(false);
   }, [currentIndex, currentAyahIdentityKey, difficulty, runNonce]);
 
-  // Smoothly shift finished lines upward inside the ~3-line Mushaf viewport as the active slot moves,
-  // and keep the completed final ayah scrolled cleanly into view.
+  // Natural Mushaf reading auto-scroll:
+  // Stay completely still while the active slot is in the upper/middle area so completed ayahs
+  // stay visible above it, and NEVER jump to the bottom when a mid-range ayah finishes.
   useEffect(() => {
     const viewport = mushafViewportRef.current;
     if (!viewport) return;
 
     const frame = window.requestAnimationFrame(() => {
+      const vpHeight = viewport.clientHeight;
+      if (vpHeight <= 0) return;
+
+      const maxScroll = Math.max(0, viewport.scrollHeight - vpHeight);
       const activeSlot = currentSlotRef.current;
+      const isFinalAyah = currentIndex >= items.length - 1;
+
       if (!activeSlot) {
-        if (ayahCompleted || sessionFinished) {
-          viewport.scrollTo({
-            top: viewport.scrollHeight,
-            behavior: 'smooth',
-          });
+        // Only gently reveal the bottom once the VERY LAST ayah of the range is finished
+        if ((sessionFinished || (ayahCompleted && isFinalAyah)) && maxScroll > 0) {
+          const gentleBottom = Math.max(0, maxScroll - 12);
+          if (viewport.scrollTop < gentleBottom - 6) {
+            viewport.scrollTo({
+              top: gentleBottom,
+              behavior: 'smooth',
+            });
+          }
         }
         return;
       }
+
       const vpRect = viewport.getBoundingClientRect();
       const slotRect = activeSlot.getBoundingClientRect();
-      const relativeTop = slotRect.top - vpRect.top + viewport.scrollTop;
-      const targetScrollTop = Math.max(0, relativeTop - 14);
-      viewport.scrollTo({
-        top: targetScrollTop,
-        behavior: 'smooth',
-      });
+      const slotTopInVp = slotRect.top - vpRect.top;
+      const slotBottomInVp = slotRect.bottom - vpRect.top;
+      const relativeTop = slotTopInVp + viewport.scrollTop;
+      const relativeBottom = slotBottomInVp + viewport.scrollTop;
+
+      // Case 1: Active slot is above the visible top edge (e.g. session reset or manual scroll down)
+      if (slotTopInVp < 8) {
+        const targetTop =
+          relativeBottom <= vpHeight - 24 ? 0 : Math.max(0, relativeTop - Math.round(vpHeight * 0.4));
+        viewport.scrollTo({
+          top: targetTop,
+          behavior: 'smooth',
+        });
+        return;
+      }
+
+      // Case 2: Only begin scrolling once the active slot actually reaches the lower edge
+      // of the Mushaf box, shifting upward minimally so the slot rests comfortably in the lower half
+      // while keeping all previous completed lines visible above it.
+      const bottomTriggerY = vpHeight - 24;
+      if (slotBottomInVp > bottomTriggerY) {
+        const slotHeight = slotRect.height || 40;
+        const desiredBottomInVp = Math.max(slotHeight + 24, Math.round(vpHeight * 0.72));
+        const delta = slotBottomInVp - desiredBottomInVp;
+        const targetScrollTop = Math.max(
+          0,
+          Math.min(maxScroll, viewport.scrollTop + delta)
+        );
+        if (Math.abs(targetScrollTop - viewport.scrollTop) > 6) {
+          viewport.scrollTo({
+            top: targetScrollTop,
+            behavior: 'smooth',
+          });
+        }
+      }
+      // Otherwise: keep Mushaf completely steady so completed ayahs above stay undisturbed!
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [currentIndex, placedCount, difficulty, ayahCompleted, sessionFinished]);
+  }, [currentIndex, items.length, placedCount, difficulty, ayahCompleted, sessionFinished]);
 
   const handleNextAyah = useCallback(() => {
     if (currentIndex + 1 < items.length) {
@@ -840,7 +882,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             className="h-[196px] sm:h-[232px] overflow-y-auto scroll-smooth px-1 text-right select-none"
             style={{ lineHeight: 2.05 }}
           >
-            <div className="pb-12">
+            <div className="pb-6">
               {items.map((item, itemIdx) => {
                 const tokens = tokenizedItems[itemIdx] || [];
                 const isCompletedAyah =

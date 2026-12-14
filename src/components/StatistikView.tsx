@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Download,
   Loader2,
   Lock,
   LogIn,
@@ -300,6 +301,37 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
   const rejectedCount = adminUsers.filter((u) => u.approvalStatus === 'rejected').length;
   const filteredAdminUsers = adminUsers.filter((u) => u.approvalStatus === adminFilter);
 
+  const [downloadingBrief, setDownloadingBrief] = useState(false);
+
+  const handleDownloadPromoBrief = async () => {
+    if (downloadingBrief) return;
+    setDownloadingBrief(true);
+    try {
+      const response = await fetch('/HafidzQu_Brief_Promosi_Lengkap.docx', {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error('Gagal mengunduh file brief.');
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = 'HafidzQu_Brief_Promosi_Lengkap.docx';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch {
+      setAdminFeedback({
+        ok: false,
+        message: 'Gagal mengunduh file brief promosi. Coba segarkan halaman lalu ulangi.',
+      });
+    } finally {
+      setDownloadingBrief(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Unified Sunlit Islamic Profile Banner matching Beranda (Side-by-Side Avatar + Translucent Glass Card) */}
@@ -362,15 +394,30 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
               <ShieldCheck className="w-4 h-4 text-indigo-600" />
               <span>Panel Persetujuan Admin</span>
             </h2>
-            <button
-              type="button"
-              onClick={loadAdminUsers}
-              disabled={adminLoading}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#EEF6FB] hover:bg-[#E1EFF8] border border-[#CDE1EE] text-xs font-extrabold text-slate-700 inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
-              <span>Segarkan</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleDownloadPromoBrief()}
+                disabled={downloadingBrief}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#E8F8EF] hover:bg-[#D7F3E3] border border-[#B7E4CA] text-xs font-extrabold text-[#156C35] inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {downloadingBrief ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>Unduh Brief (.docx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={loadAdminUsers}
+                disabled={adminLoading}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#EEF6FB] hover:bg-[#E1EFF8] border border-[#CDE1EE] text-xs font-extrabold text-slate-700 inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+                <span>Segarkan</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#E9F2F2] border border-[#D4E4E2]">

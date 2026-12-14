@@ -387,6 +387,27 @@ async function startServer() {
     }
   });
 
+  app.get('/api/download-brief', (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'HafidzQu_Brief_Promosi_Lengkap.docx'),
+      path.resolve(__dirname, 'dist', 'HafidzQu_Brief_Promosi_Lengkap.docx'),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'File brief belum tersedia.' });
+      return;
+    }
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="HafidzQu_Brief_Promosi_Lengkap.docx"'
+    );
+    res.sendFile(filePath);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
