@@ -6,6 +6,7 @@ import {
   Crown,
   GitCompareArrows,
   Loader2,
+  Lock,
   LogIn,
   Play,
   Plus,
@@ -293,9 +294,13 @@ export const MabarView: React.FC<MabarViewProps> = ({
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          {!isApprovedAccount ? (
+            <Lock className="w-3 h-3 shrink-0 opacity-85" />
+          ) : (
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          )}
           <span>Muraja&apos;ah</span>
-          {dueMurajaahCount > 0 && (
+          {isApprovedAccount && dueMurajaahCount > 0 && (
             <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black inline-flex items-center justify-center">
               {dueMurajaahCount}
             </span>
@@ -311,7 +316,11 @@ export const MabarView: React.FC<MabarViewProps> = ({
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <GitCompareArrows className="w-3.5 h-3.5 shrink-0" />
+          {!isApprovedAccount ? (
+            <Lock className="w-3 h-3 shrink-0 opacity-85" />
+          ) : (
+            <GitCompareArrows className="w-3.5 h-3.5 shrink-0" />
+          )}
           <span>Mutasyabihat</span>
         </button>
 
@@ -324,11 +333,49 @@ export const MabarView: React.FC<MabarViewProps> = ({
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Swords className="w-3.5 h-3.5 shrink-0" />
+          {!isApprovedAccount ? (
+            <Lock className="w-3 h-3 shrink-0 opacity-85" />
+          ) : (
+            <Swords className="w-3.5 h-3.5 shrink-0" />
+          )}
           <span>Mabar &amp; Liga</span>
         </button>
       </div>
 
+      {!isApprovedAccount ? (
+        <section className="max-w-lg mx-auto rounded-3xl p-6 bg-white border-2 border-[#DCEBE8] shadow-[0_3px_0_0_#D2E4E0] text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 border-2 border-amber-200 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6 text-amber-600" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-black text-slate-900">
+              {subTab === 'murajaah'
+                ? "Muraja'ah Pintar Terkunci"
+                : subTab === 'mutasyabihat'
+                ? 'Latihan Mutasyabihat Terkunci'
+                : 'Mabar & Liga Terkunci'}
+            </h2>
+            <p className="text-xs font-semibold text-slate-600 leading-relaxed">
+              {accountStatus === 'pending'
+                ? 'Pendaftaran Anda sedang menunggu persetujuan Admin. Setelah disetujui, fitur ini akan terbuka otomatis.'
+                : 'Mode tamu hanya dapat mengeksplorasi Susun Ayat di Juz 30. Daftar akun untuk membuka Muraja\'ah, Mutasyabihat, dan Mabar & Liga.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoToProfil}
+            className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-gradient-to-b from-[#34C77B] via-[#24B068] to-[#1A9354] border-2 border-[#7CEFB3]/60 border-b-4 border-b-[#116E3D] text-white text-sm font-black inline-flex items-center justify-center gap-2 active:translate-y-0.5 transition-all"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>
+              {accountStatus === 'pending'
+                ? 'Cek Status Persetujuan di Profil'
+                : 'Daftar / Masuk di Profil'}
+            </span>
+          </button>
+        </section>
+      ) : (
+        <>
       {subTab === 'murajaah' && (
         <MurajaahView
           srsQueue={srsQueue}
@@ -832,6 +879,8 @@ export const MabarView: React.FC<MabarViewProps> = ({
             )}
           </section>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -131,10 +131,10 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
                   id="welcome-modal-title"
                   className="text-lg font-black tracking-tight text-slate-900 text-balance"
                 >
-                  Selamat Datang di HafidzQu
+                  HafidzQu
                 </h2>
-                <p className="text-xs font-semibold text-slate-500">
-                  Kunci hafalan Al-Qur&apos;an, anti ketuker.
+                <p className="text-xs font-bold text-[#188652]">
+                  Kunci Hafal Qur&apos;an
                 </p>
               </div>
 
@@ -153,13 +153,18 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={onContinueAsGuest}
-                  className={`w-full min-h-[46px] px-4 py-2.5 text-sm whitespace-nowrap ${theme.secondaryBtn}`}
-                >
-                  Coba Dulu (Tamu)
-                </button>
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={onContinueAsGuest}
+                    className={`w-full min-h-[46px] px-4 py-2.5 text-sm whitespace-nowrap ${theme.secondaryBtn}`}
+                  >
+                    Coba Dulu (Tamu)
+                  </button>
+                  <p className="text-[10.5px] font-semibold text-slate-400">
+                    Progres mode tamu tersimpan sementara 3 hari
+                  </p>
+                </div>
               </div>
 
               <div className="pt-2 border-t border-[#E6F0EE]">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,18 +7,17 @@ import {
   Eye,
   EyeOff,
   Headphones,
-  RotateCcw,
   Star,
 } from 'lucide-react';
 import { AyahData, SurahMeta, UserProfile } from '../../types';
-import { getArabicFontClass, getThemeClasses } from '../../utils/themeTokens';
+import { getArabicFontClass } from '../../utils/themeTokens';
 import {
   shuffleArray,
   tokenizeArabicAyah,
 } from '../../utils/arabicTokenizer';
 import { AudioPlayButton } from '../AudioPlayButton';
-import { PlayerAvatar } from '../PlayerAvatar';
 import { playAyahComplete, playGentleTap, playSoftHint } from '../../utils/soundEffects';
+import { SessionCelebration } from './SessionCelebration';
 import {
   AyahRosette,
   GAMEPLAY_CANVAS_BG,
@@ -68,7 +67,6 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
   onCompleteSession,
   onExit,
 }) => {
-  const theme = getThemeClasses();
   const arabicFontClass = getArabicFontClass(profile.arabicFontFamily);
 
   // Pairs of (Ayah N -> Ayah N+1)
@@ -96,7 +94,9 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
   const [completedAyahNums, setCompletedAyahNums] = useState<number[]>([]);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [runNonce, setRunNonce] = useState(0);
   const [audioToggleSignal, setAudioToggleSignal] = useState(0);
+  const hasAutoFinishedRef = useRef(false);
 
   const promptAyah = ayahs[pairIndex];
   const nextAyah = ayahs[Math.min(pairIndex + 1, ayahs.length - 1)];
@@ -165,7 +165,7 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
         }))
       )
     );
-  }, [pairIndex, style, targetOpeningTokens]);
+  }, [pairIndex, style, targetOpeningTokens, runNonce]);
 
   // Desktop keyboard shortcuts: Space toggles Qari audio, Enter advances solved pair
   useEffect(() => {
@@ -262,6 +262,8 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
     if (pairIndex + 1 < totalPairs) {
       setPairIndex((i) => i + 1);
     } else {
+      if (hasAutoFinishedRef.current) return;
+      hasAutoFinishedRef.current = true;
       const accuracy =
         totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
       const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
@@ -280,6 +282,16 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
       });
     }
   };
+
+  // Auto-open celebration immediately when the final pair is solved
+  useEffect(() => {
+    if (!isSolved || finished || pairIndex + 1 < totalPairs) return;
+    const timer = window.setTimeout(() => {
+      handleContinue();
+    }, 520);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSolved, finished, pairIndex, totalPairs]);
 
   const handleRequestExit = () => {
     if (completedAyahNums.length > 0 || totalAttempts > 0) {
@@ -328,67 +340,12 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
     );
   }
 
-  if (finished) {
-    const accuracy =
-      totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
-    const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
-    const xpEarned = Math.max(20, wordsMastered * 4);
-
-    return (
-      <div className={`${GAMEPLAY_CANVAS_BG} justify-center items-center p-4`}>
-        <MushafFrame className="w-full max-w-lg" innerClassName="text-center space-y-6">
-          <div className="flex flex-col items-center gap-3">
-            <PlayerAvatar profile={profile} size={86} shape="circle" />
-            <div className="flex items-center gap-2">
-              {[1, 2, 3].map((s) => (
-                <Star
-                  key={s}
-                  className={`w-8 h-8 ${
-                    s <= starsEarned
-                      ? 'text-amber-400 fill-amber-400'
-                      : 'text-slate-300'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-2xl font-black text-slate-900">
-              Sambung Ayat Selesai!
-            </h2>
-            <p className="text-sm font-bold text-slate-500">
-              QS. {surahMeta.nameLatin} · Akurasi{' '}
-              <span className="tabular-nums text-[#188652]">{accuracy}%</span> · +{xpEarned} XP
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setPairIndex(0);
-                setTotalAttempts(0);
-                setCorrectAttempts(0);
-                setWordsMastered(0);
-                setCompletedAyahNums([]);
-                setFinished(false);
-              }}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm inline-flex items-center justify-center gap-2 ${theme.secondaryBtn}`}
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Latih Lagi</span>
-            </button>
-            <button
-              type="button"
-              onClick={onExit}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm ${GLOSSY_GREEN_CTA}`}
-            >
-              Kembali
-            </button>
-          </div>
-        </MushafFrame>
-      </div>
-    );
-  }
+  const finalAccuracy =
+    totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
+  const finalStarsEarned = finalAccuracy >= 90 ? 3 : finalAccuracy >= 70 ? 2 : 1;
+  const finalXpEarned = Math.max(20, wordsMastered * 4);
+  const firstAyahNum = ayahs[0]?.numberInSurah;
+  const lastAyahNum = ayahs[ayahs.length - 1]?.numberInSurah;
 
   const progressPercent = Math.round(
     ((pairIndex + (isSolved ? 1 : 0)) / Math.max(1, totalPairs)) * 100
@@ -715,6 +672,29 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
         }}
         onSaveAndExit={handleSaveAndExit}
       />
+
+      {finished && (
+        <SessionCelebration
+          profile={profile}
+          title={`QS. ${surahMeta.nameLatin}`}
+          subtitle={`Sambung Ayat · Ayat ${firstAyahNum}–${lastAyahNum}`}
+          accuracy={finalAccuracy}
+          starsEarned={finalStarsEarned}
+          xpEarned={finalXpEarned}
+          repeatLabel="Ulangi"
+          onRepeat={() => {
+            hasAutoFinishedRef.current = false;
+            setPairIndex(0);
+            setTotalAttempts(0);
+            setCorrectAttempts(0);
+            setWordsMastered(0);
+            setCompletedAyahNums([]);
+            setFinished(false);
+            setRunNonce((n) => n + 1);
+          }}
+          onExit={onExit}
+        />
+      )}
     </div>
   );
 };

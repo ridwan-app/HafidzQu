@@ -23,6 +23,12 @@ import {
 } from '../types';
 import { SURAH_CATALOG, isSurahUnlocked } from '../data/surahCatalog';
 import { getArabicFontClass, getThemeClasses } from '../utils/themeTokens';
+import {
+  buildChunksForSurah,
+  getMaxUnlockedChunkIndex,
+  getSusunCompletedAyahSet,
+  isChunkCompleted,
+} from '../utils/ayahChunks';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface BelajarViewProps {
@@ -45,48 +51,6 @@ interface BelajarViewProps {
 
 type JuzFilter = 'juz30' | 'juz29' | 'all';
 type CardVariant = 'done' | 'progress' | 'open' | 'locked';
-
-/* Ornate scalloped Islamic Surah emblem (#78) matching the reference Surah cards */
-const SurahNumberEmblem: React.FC<{ number: number; variant: CardVariant }> = ({
-  number,
-  variant,
-}) => {
-  const palette =
-    variant === 'done'
-      ? { bg: '#E3FAED', outer: '#32B771', inner: '#7CE0AA', text: '#136B3F' }
-      : variant === 'progress'
-      ? { bg: '#FFF5DB', outer: '#E5A122', inner: '#F7D27B', text: '#9A6208' }
-      : variant === 'open'
-      ? { bg: '#E4F4FF', outer: '#439EE0', inner: '#89C8F5', text: '#1A639B' }
-      : { bg: '#EFF3F6', outer: '#9AA8B4', inner: '#C4CFD8', text: '#5B6874' };
-
-  return (
-    <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
-      <svg viewBox="0 0 56 56" className="w-12 h-12" aria-hidden="true">
-        <path
-          d="M28 4 L34 8 L42 8 L45 15 L51 20 L49 28 L51 36 L45 41 L42 48 L34 48 L28 52 L22 48 L14 48 L11 41 L5 36 L7 28 L5 20 L11 15 L14 8 L22 8 Z"
-          fill={palette.bg}
-          stroke={palette.outer}
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M28 9 L33 12 L39 12 L41.5 17.5 L46 21.5 L44.5 28 L46 34.5 L41.5 38.5 L39 44 L33 44 L28 47 L23 44 L17 44 L14.5 38.5 L10 34.5 L11.5 28 L10 21.5 L14.5 17.5 L17 12 L23 12 Z"
-          fill="none"
-          stroke={palette.inner}
-          strokeWidth="1.4"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span
-        className="absolute text-[12px] font-black tabular-nums leading-none"
-        style={{ color: palette.text }}
-      >
-        #{number}
-      </span>
-    </div>
-  );
-};
 
 const MiniTrophyIcon: React.FC = () => (
   <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0 drop-shadow-xs" aria-hidden="true">
@@ -117,6 +81,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
   const [chosenMode, setChosenMode] = useState<LearningModeType>('susun_ayat');
   const [launchWithTasmi, setLaunchWithTasmi] = useState(false);
   const [selectedChunkIdx, setSelectedChunkIdx] = useState(0);
+  const [chunkLockHint, setChunkLockHint] = useState<string | null>(null);
 
   const cachedSet = useMemo(() => new Set(cachedSurahs), [cachedSurahs]);
 
@@ -210,62 +175,54 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
   const juzTitleLabel =
     juzFilter === 'juz30' ? 'Juz 30' : juzFilter === 'juz29' ? 'Juz 29' : 'Semua 30 Juz';
 
-  const buildChunksForSurah = (surah: SurahMeta) => {
-    if (surah.ayahCount <= 12) {
-      return [
-        {
-          label: `Semua Ayat (1–${surah.ayahCount})`,
-          start: 1,
-          end: surah.ayahCount,
-        },
-      ];
-    }
-    const chunks: Array<{ label: string; start: number; end: number }> = [];
-    let start = 1;
-    while (start <= surah.ayahCount) {
-      let end = Math.min(surah.ayahCount, start + 9);
-      // Merge trailing 1-ayah remainder (e.g. 21 -> 11..21, 111 -> 101..111) so Sambung Ayat always has >= 2 ayahs
-      if (surah.ayahCount - end === 1) {
-        end = surah.ayahCount;
-      }
-      chunks.push({ label: `Ayat ${start}–${end}`, start, end });
-      start = end + 1;
-    }
-    return chunks;
-  };
-
   const ayahChunks = useMemo(() => {
     if (!selectedSurah) return [];
     return buildChunksForSurah(selectedSurah);
   }, [selectedSurah]);
 
+  const selectedSusunDoneSet = useMemo(() => {
+    if (!selectedSurah) return new Set<number>();
+    return getSusunCompletedAyahSet(progressRecords, selectedSurah.number);
+  }, [selectedSurah, progressRecords]);
+
+  const maxUnlockedSusunChunkIdx = useMemo(
+    () => getMaxUnlockedChunkIndex(ayahChunks, selectedSusunDoneSet),
+    [ayahChunks, selectedSusunDoneSet]
+  );
+
+  const isSelectedModeLocked =
+    !isApprovedAccount && (chosenMode !== 'susun_ayat' || launchWithTasmi);
+
   const handleOpenSurah = (surah: SurahMeta) => {
     const chunks = buildChunksForSurah(surah);
-    const doneSet = surahProgressMap.get(surah.number)?.completedSet;
+    const susunDoneSet = getSusunCompletedAyahSet(progressRecords, surah.number);
+    const maxUnlockedIdx = getMaxUnlockedChunkIndex(chunks, susunDoneSet);
     let initialChunk = 0;
-    if (doneSet && doneSet.size > 0 && doneSet.size < surah.ayahCount) {
-      const firstIncompleteIdx = chunks.findIndex((c) => {
-        for (let n = c.start; n <= c.end; n++) {
-          if (!doneSet.has(n)) return true;
-        }
-        return false;
-      });
-      if (firstIncompleteIdx >= 0) initialChunk = firstIncompleteIdx;
+    if (susunDoneSet.size > 0 && susunDoneSet.size < surah.ayahCount) {
+      const firstIncompleteIdx = chunks.findIndex((c) => !isChunkCompleted(c, susunDoneSet));
+      if (firstIncompleteIdx >= 0) {
+        initialChunk = Math.min(firstIncompleteIdx, maxUnlockedIdx);
+      }
     }
     setSelectedSurah(surah);
     setSelectedChunkIdx(initialChunk);
     setChosenMode('susun_ayat');
     setLaunchWithTasmi(false);
+    setChunkLockHint(null);
   };
 
   const handleConfirmLaunch = () => {
     if (!selectedSurah) return;
-    if (launchWithTasmi && !isApprovedAccount) {
+    if (isSelectedModeLocked) {
       setSelectedSurah(null);
       onGoToProfil();
       return;
     }
-    const chunk = ayahChunks[selectedChunkIdx] || {
+    const isSequentialSusun = chosenMode === 'susun_ayat' && !launchWithTasmi;
+    const safeChunkIdx = isSequentialSusun
+      ? Math.min(selectedChunkIdx, maxUnlockedSusunChunkIdx)
+      : selectedChunkIdx;
+    const chunk = ayahChunks[safeChunkIdx] || {
       start: 1,
       end: selectedSurah.ayahCount,
     };
@@ -445,7 +402,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
         </button>
       )}
 
-      {/* Color-Coded Surah Cards */}
+      {/* Elegant 2-Column Compact Mushaf Tile Grid */}
       {surahList.length === 0 ? (
         <div className={`p-8 text-center space-y-1.5 ${theme.card}`}>
           <p className="text-sm font-black text-slate-900">
@@ -456,7 +413,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
           {surahList.map((surah) => {
             const unlocked = isApprovedAccount
               ? isSurahUnlocked(surah, profile.allJuzUnlocked)
@@ -474,32 +431,37 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
 
             const completedCount = prog?.completedAyahs || 0;
             const completionPct = Math.round((completedCount / surah.ayahCount) * 100);
-            let nextAyahNumber = 1;
-            if (prog?.completedSet && completedCount < surah.ayahCount) {
-              for (let n = 1; n <= surah.ayahCount; n++) {
-                if (!prog.completedSet.has(n)) {
-                  nextAyahNumber = n;
-                  break;
-                }
-              }
-            }
-
-            const cardStyles: Record<CardVariant, string> = {
-              done: 'bg-gradient-to-r from-[#F2FDF6] to-[#FFFFFF] border-2 border-[#6ED4A0] border-b-4 border-b-[#46B87E]',
-              progress:
-                'bg-gradient-to-r from-[#FFFDF2] to-[#FFFFFF] border-2 border-[#F4C462] border-b-4 border-b-[#DFA02E]',
-              open: 'bg-gradient-to-r from-[#F3FAFF] to-[#FFFFFF] border-2 border-[#7CC6F2] border-b-4 border-b-[#4CA6DF]',
-              locked:
-                'bg-gradient-to-r from-[#F4F7F9] to-[#FBFCFD] border-2 border-[#D2DCE2] border-b-4 border-b-[#B9C7D0] opacity-90',
-            };
-
             const starsFilled = prog ? prog.bestStars : 0;
 
+            const tileStyles: Record<CardVariant, string> = {
+              done: 'bg-gradient-to-br from-[#EEFCF4] to-white border-[#5CC991] border-b-[#34A86D] hover:border-[#249B5F] shadow-[0_6px_16px_rgba(30,158,99,0.14)] hover:shadow-[0_8px_20px_rgba(30,158,99,0.18)]',
+              progress:
+                'bg-gradient-to-br from-[#FFFBF0] to-white border-[#EBB94E] border-b-[#D59A22] hover:border-[#C98B14] shadow-[0_6px_16px_rgba(213,154,34,0.15)] hover:shadow-[0_8px_20px_rgba(213,154,34,0.2)]',
+              open: 'bg-white border-[#B9DDD6] border-b-[#92C8BE] hover:border-[#49B282] hover:bg-[#FAFDFC] shadow-[0_5px_14px_rgba(15,23,42,0.08)] hover:shadow-[0_8px_18px_rgba(30,158,99,0.13)]',
+              locked:
+                'bg-[#F4F7F9] border-[#CBD7DF] border-b-[#B4C4CE] shadow-[0_4px_10px_rgba(15,23,42,0.06)] opacity-85',
+            };
+
+            const numStyles: Record<CardVariant, string> = {
+              done: 'bg-[#DFF8EB] text-[#146D41]',
+              progress: 'bg-[#FEF3CE] text-[#9A6008]',
+              open: 'bg-[#E6F5F0] text-[#1E6B52]',
+              locked: 'bg-[#E6ECEF] text-slate-500',
+            };
+
+            const barFillStyles: Record<CardVariant, string> = {
+              done: 'bg-[#1E9E63]',
+              progress: 'bg-[#E89D1E]',
+              open: 'bg-transparent',
+              locked: 'bg-transparent',
+            };
+
+            const showJuzMeta = juzFilter === 'all' || Boolean(searchQuery.trim());
+
             return (
-              <div
+              <button
                 key={surah.number}
-                role="button"
-                tabIndex={0}
+                type="button"
                 onClick={() => {
                   if (unlocked) {
                     handleOpenSurah(surah);
@@ -509,123 +471,97 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                     onGoToProfil();
                   }
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    if (unlocked) handleOpenSurah(surah);
-                    else if (isApprovedAccount) onUnlockAllJuz();
-                    else onGoToProfil();
-                  }
-                }}
-                className={`w-full p-3.5 rounded-3xl cursor-pointer active:translate-y-0.5 transition-all ${cardStyles[variant]}`}
+                className={`group w-full min-h-[116px] p-3.5 rounded-2xl border-2 border-b-[3.5px] text-left flex flex-col justify-between gap-2.5 active:translate-y-0.5 active:scale-[0.98] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E9E63] ${tileStyles[variant]}`}
               >
-                <div className="flex items-start gap-3">
-                  {/* Ornate Scalloped Number Emblem */}
-                  <SurahNumberEmblem number={surah.number} variant={variant} />
+                {/* Top Row: Quiet Number Index + Elegant Arabic Calligraphy */}
+                <div className="flex items-start justify-between gap-1.5 w-full">
+                  <span
+                    className={`min-w-[26px] h-[24px] px-1.5 rounded-lg inline-flex items-center justify-center text-[11px] font-black tabular-nums leading-none shrink-0 ${numStyles[variant]}`}
+                  >
+                    {surah.number}
+                  </span>
 
-                  {/* Center Info + Right Arabic Calligraphy */}
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h2 className="text-[14.5px] font-black text-slate-900 leading-tight truncate">
-                          {surah.number}. {surah.nameLatin}{' '}
-                          <span className="font-bold text-slate-600">
-                            ({surah.meaningId})
-                          </span>
-                        </h2>
-                        <p className="text-[11.5px] font-bold text-slate-500 mt-0.5">
-                          {surah.ayahCount} Ayat • Juz {surah.juz}
-                          {isCached && unlocked ? ' • Offline' : ''}
-                        </p>
-                      </div>
-
-                      <span
-                        dir="rtl"
-                        className={`${arabicFontClass} text-[24px] leading-none text-slate-900 shrink-0 pl-1`}
-                      >
-                        {surah.nameArabic}
-                      </span>
-                    </div>
-
-                    {/* Bottom Status Row + Action Pill */}
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      {variant === 'locked' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-200/80 text-slate-600 text-[11px] font-extrabold">
-                          <Lock className="w-3 h-3" />
-                          <span>
-                            {isApprovedAccount
-                              ? 'Terkunci • Ketuk untuk buka'
-                              : 'Khusus akun disetujui'}
-                          </span>
-                        </span>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            {/* 3 Stars */}
-                            <span className="inline-flex items-center gap-0.5 shrink-0">
-                              {[1, 2, 3].map((s) => (
-                                <Star
-                                  key={s}
-                                  className={`w-3.5 h-3.5 ${
-                                    s <= starsFilled
-                                      ? 'text-amber-400 fill-amber-400'
-                                      : 'text-slate-300'
-                                  }`}
-                                />
-                              ))}
-                            </span>
-
-                            {variant === 'done' && (
-                              <span className="text-[11px] font-extrabold text-[#15804D] tabular-nums">
-                                100%
-                              </span>
-                            )}
-                            {variant === 'progress' && (
-                              <span className="text-[11px] font-extrabold text-amber-700 tabular-nums">
-                                {completionPct}%
-                              </span>
-                            )}
-                            {variant === 'open' && (
-                              <span className="text-[11px] font-bold text-slate-500">
-                                Belum Mulai
-                              </span>
-                            )}
-
-                            {/* Concise Status Chip showing real X/Y Ayah progress */}
-                            {variant === 'done' && (
-                              <span className="px-2 py-0.5 rounded-full bg-[#DCF7E8] text-[#137444] text-[10.5px] font-extrabold whitespace-nowrap tabular-nums">
-                                🎉 {surah.ayahCount}/{surah.ayahCount} Ayat
-                              </span>
-                            )}
-                            {variant === 'progress' && (
-                              <span className="px-2 py-0.5 rounded-full bg-[#FEF0C7] text-amber-800 text-[10.5px] font-extrabold whitespace-nowrap tabular-nums">
-                                {completedCount}/{surah.ayahCount} Ayat
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Tactile Action Button on Right */}
-                          {variant === 'done' ? (
-                            <span className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-[#2EBF73] to-[#1A9455] border-b-2 border-[#126C3D] text-white text-[11px] font-black whitespace-nowrap shrink-0 shadow-xs">
-                              Latihan Lagi
-                            </span>
-                          ) : variant === 'progress' ? (
-                            <span className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-[#FBBF24] to-[#E59315] border-b-2 border-[#B96F0A] text-white text-[11px] font-black inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs">
-                              <Play className="w-3 h-3 fill-white" />
-                              <span>Lanjut (Ayat {nextAyahNumber})</span>
-                            </span>
-                          ) : (
-                            <span className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-[#49AEEB] to-[#2989CC] border-b-2 border-[#1C679E] text-white text-[11px] font-black inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs">
-                              <Play className="w-3 h-3 fill-white" />
-                              <span>Mulai • 0/{surah.ayahCount}</span>
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
+                  <div className="flex items-center gap-1 min-w-0">
+                    {variant === 'locked' && (
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
+                    <span
+                      dir="rtl"
+                      className={`${arabicFontClass} text-[21px] leading-none truncate ${
+                        variant === 'locked' ? 'text-slate-400' : 'text-slate-800'
+                      }`}
+                    >
+                      {surah.nameArabic}
+                    </span>
                   </div>
                 </div>
-              </div>
+
+                {/* Middle: Crisp Latin Title + Quiet Ayah Count */}
+                <div className="min-w-0 space-y-0.5">
+                  <h2
+                    className={`text-[13.5px] font-black leading-tight truncate ${
+                      variant === 'locked' ? 'text-slate-500' : 'text-slate-900'
+                    }`}
+                  >
+                    {surah.nameLatin}
+                  </h2>
+                  <p className="text-[11px] font-bold text-slate-500 truncate tabular-nums">
+                    {surah.ayahCount} ayat
+                    {showJuzMeta ? ` · Juz ${surah.juz}` : ''}
+                    {isCached && unlocked ? ' · Offline' : ''}
+                  </p>
+                </div>
+
+                {/* Bottom: Slim Progress Bar + Concise Status */}
+                <div className="space-y-1.5 w-full pt-0.5">
+                  <div className="h-1.5 w-full rounded-full bg-slate-200/75 overflow-hidden">
+                    {variant !== 'locked' && completedCount > 0 && (
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${barFillStyles[variant]}`}
+                        style={{ width: `${Math.max(8, completionPct)}%` }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1 text-[10.5px] leading-none tabular-nums">
+                    {variant === 'locked' ? (
+                      <span className="font-bold text-slate-400 truncate">
+                        {isApprovedAccount ? 'Ketuk untuk buka' : 'Khusus akun'}
+                      </span>
+                    ) : variant === 'done' ? (
+                      <>
+                        <span className="font-extrabold text-[#15804D] inline-flex items-center gap-0.5">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                          <span>Hafal</span>
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 shrink-0">
+                          {[1, 2, 3].map((s) => (
+                            <Star
+                              key={s}
+                              className={`w-2.5 h-2.5 ${
+                                s <= starsFilled
+                                  ? 'text-amber-400 fill-amber-400'
+                                  : 'text-slate-300'
+                              }`}
+                            />
+                          ))}
+                        </span>
+                      </>
+                    ) : variant === 'progress' ? (
+                      <>
+                        <span className="font-extrabold text-amber-700">
+                          {completedCount}/{surah.ayahCount} ayat
+                        </span>
+                        <span className="font-black text-amber-700">{completionPct}%</span>
+                      </>
+                    ) : (
+                      <span className="font-bold text-slate-400">
+                        0/{surah.ayahCount} ayat
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
             );
           })}
         </div>
@@ -734,7 +670,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                   },
                 ].map((m) => {
                   const Icon = m.icon;
-                  const lockedTasmi = m.tasmi && !isApprovedAccount;
+                  const lockedMode = !isApprovedAccount && (m.id !== 'susun_ayat' || m.tasmi);
                   const active = chosenMode === m.id && launchWithTasmi === m.tasmi;
                   return (
                     <button
@@ -743,12 +679,20 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                       onClick={() => {
                         setChosenMode(m.id);
                         setLaunchWithTasmi(m.tasmi);
+                        setChunkLockHint(null);
+                        if (
+                          m.id === 'susun_ayat' &&
+                          !m.tasmi &&
+                          selectedChunkIdx > maxUnlockedSusunChunkIdx
+                        ) {
+                          setSelectedChunkIdx(maxUnlockedSusunChunkIdx);
+                        }
                       }}
                       className={`p-3 text-left flex items-center gap-2.5 transition-all ${
                         active ? theme.tileSelected : theme.tileBtn
-                      } ${lockedTasmi ? 'opacity-80' : ''}`}
+                      } ${lockedMode ? 'opacity-80' : ''}`}
                     >
-                      {lockedTasmi ? (
+                      {lockedMode ? (
                         <Lock className="w-4 h-4 shrink-0 text-amber-600" />
                       ) : (
                         <Icon className="w-4 h-4 shrink-0 text-[#188652]" />
@@ -756,53 +700,89 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                       <div className="min-w-0">
                         <p className="text-xs font-extrabold truncate">{m.title}</p>
                         <p className="text-[11px] truncate text-slate-500">
-                          {lockedTasmi ? 'Khusus akun disetujui' : m.desc}
+                          {lockedMode
+                            ? accountStatus === 'pending'
+                              ? 'Menunggu admin'
+                              : 'Daftar untuk buka'
+                            : m.desc}
                         </p>
                       </div>
                     </button>
                   );
                 })}
               </div>
-              {launchWithTasmi && !isApprovedAccount && (
+              {isSelectedModeLocked && (
                 <p className="text-[11.5px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
                   {accountStatus === 'pending'
-                    ? 'Tasmi\' AI akan aktif otomatis setelah pendaftaran Anda disetujui Admin.'
-                    : 'Fitur Tasmi\' AI (Setor Suara) hanya tersedia untuk akun terdaftar yang sudah disetujui Admin.'}
+                    ? 'Mode ini akan terbuka otomatis setelah pendaftaran Anda disetujui Admin.'
+                    : 'Mode tamu hanya dapat mencoba Susun Ayat. Daftar akun untuk membuka Sambung Ayat, Susun Arti, dan Tasmi\' AI.'}
                 </p>
               )}
             </div>
 
-            {/* Range Chunk Selector */}
+            {/* Range Chunk Selector (Sequential Lock on Susun Ayat) */}
             {ayahChunks.length > 1 && (
               <div className="space-y-2">
-                <p className="text-xs font-extrabold text-slate-500">Rentang Ayat</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-slate-500">Rentang Ayat</p>
+                  {chosenMode === 'susun_ayat' &&
+                    !launchWithTasmi &&
+                    maxUnlockedSusunChunkIdx < ayahChunks.length - 1 && (
+                      <span className="text-[10.5px] font-bold text-slate-400">
+                        Terbuka bertahap
+                      </span>
+                    )}
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {ayahChunks.map((chunk, idx) => {
-                    const doneSet = surahProgressMap.get(selectedSurah.number)?.completedSet;
-                    let chunkDone = Boolean(doneSet && doneSet.size > 0);
-                    if (chunkDone && doneSet) {
-                      for (let n = chunk.start; n <= chunk.end; n++) {
-                        if (!doneSet.has(n)) {
-                          chunkDone = false;
-                          break;
-                        }
-                      }
-                    }
+                    const isSequentialSusun = chosenMode === 'susun_ayat' && !launchWithTasmi;
+                    const isLockedChunk =
+                      isSequentialSusun && idx > maxUnlockedSusunChunkIdx;
+                    const doneSet = isSequentialSusun
+                      ? selectedSusunDoneSet
+                      : surahProgressMap.get(selectedSurah.number)?.completedSet || new Set<number>();
+                    const chunkDone = isChunkCompleted(chunk, doneSet);
+                    const isSelected = selectedChunkIdx === idx && !isLockedChunk;
+
                     return (
                       <button
                         key={chunk.label}
                         type="button"
-                        onClick={() => setSelectedChunkIdx(idx)}
-                        className={`min-h-[36px] px-2.5 py-1 text-xs font-bold rounded-xl whitespace-nowrap inline-flex items-center gap-1 ${
-                          selectedChunkIdx === idx ? theme.tileSelected : theme.tileBtn
+                        onClick={() => {
+                          if (isLockedChunk) {
+                            const reqChunk = ayahChunks[maxUnlockedSusunChunkIdx];
+                            setChunkLockHint(
+                              `Tuntaskan ${reqChunk?.label || 'rentang sebelumnya'} terlebih dahulu untuk membuka ${chunk.label}.`
+                            );
+                            return;
+                          }
+                          setChunkLockHint(null);
+                          setSelectedChunkIdx(idx);
+                        }}
+                        aria-disabled={isLockedChunk}
+                        className={`min-h-[36px] px-2.5 py-1 text-xs font-bold rounded-xl whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
+                          isLockedChunk
+                            ? 'bg-slate-100 text-slate-400 border-2 border-slate-200 cursor-not-allowed'
+                            : isSelected
+                            ? theme.tileSelected
+                            : theme.tileBtn
                         }`}
                       >
-                        {chunkDone && <Check className="w-3.5 h-3.5 text-[#1E9E63] shrink-0" />}
+                        {isLockedChunk ? (
+                          <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                        ) : chunkDone ? (
+                          <Check className="w-3.5 h-3.5 text-[#1E9E63] shrink-0" />
+                        ) : null}
                         <span>{chunk.label}</span>
                       </button>
                     );
                   })}
                 </div>
+                {chunkLockHint && (
+                  <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+                    {chunkLockHint}
+                  </p>
+                )}
               </div>
             )}
 
@@ -811,7 +791,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
               onClick={handleConfirmLaunch}
               className={`w-full min-h-[52px] text-sm font-black inline-flex items-center justify-center gap-2 ${theme.primaryBtn}`}
             >
-              {launchWithTasmi && !isApprovedAccount ? (
+              {isSelectedModeLocked ? (
                 <>
                   <Lock className="w-4 h-4" />
                   <span>

@@ -88,6 +88,8 @@ const LEGACY_STORAGE_KEYS = {
 };
 
 const STORAGE_MIGRATED_KEY = 'hafidzqu_scoped_storage_v2';
+const GUEST_LAST_ACTIVE_KEY = 'hafidzqu_guest_last_active_v2';
+const GUEST_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 const SRS_LADDER: SrsIntervalDays[] = [1, 3, 7, 14];
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -122,61 +124,105 @@ function getScopedKeys(scopeUserId?: string | null) {
   };
 }
 
+function touchGuestStorageActivity(scopeUserId?: string | null): void {
+  if (resolveScopeName(scopeUserId) !== 'guest') return;
+  try {
+    localStorage.setItem(GUEST_LAST_ACTIVE_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage quota
+  }
+}
+
+export function pruneExpiredGuestStorage(): void {
+  try {
+    const guestKeys = getScopedKeys(null);
+    const hasAnyGuestData = Object.values(guestKeys).some((k) => Boolean(localStorage.getItem(k)));
+    if (!hasAnyGuestData) {
+      localStorage.removeItem(GUEST_LAST_ACTIVE_KEY);
+      return;
+    }
+    const rawTs = localStorage.getItem(GUEST_LAST_ACTIVE_KEY);
+    const lastActiveMs = rawTs ? Number(rawTs) : 0;
+    if (!lastActiveMs || Number.isNaN(lastActiveMs)) {
+      // Seed timestamp for existing guest data so its 24h window starts cleanly
+      localStorage.setItem(GUEST_LAST_ACTIVE_KEY, String(Date.now()));
+      return;
+    }
+    if (Date.now() - lastActiveMs > GUEST_TTL_MS) {
+      Object.values(guestKeys).forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          // Ignore storage error
+        }
+      });
+      localStorage.removeItem(GUEST_LAST_ACTIVE_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 let legacyMigrated = false;
 
 function ensureLegacyStorageMigrated(): void {
-  if (legacyMigrated) return;
-  legacyMigrated = true;
-  try {
-    if (localStorage.getItem(STORAGE_MIGRATED_KEY) === '1') return;
+  if (!legacyMigrated) {
+    legacyMigrated = true;
+    try {
+      if (localStorage.getItem(STORAGE_MIGRATED_KEY) !== '1') {
+        const rawProfile = localStorage.getItem(LEGACY_STORAGE_KEYS.profile);
+        if (rawProfile) {
+          let parsedId = '';
+          try {
+            const parsed = JSON.parse(rawProfile) as { id?: unknown };
+            parsedId = typeof parsed?.id === 'string' ? parsed.id : '';
+          } catch {
+            parsedId = '';
+          }
+          // Only migrate into guest bucket if the legacy data truly belonged to a guest;
+          // if it belonged to a logged-in UUID account, isolate it in that user's own bucket.
+          const targetUserId = isUuid(parsedId) ? parsedId : null;
+          const targetKeys = getScopedKeys(targetUserId);
 
-    const rawProfile = localStorage.getItem(LEGACY_STORAGE_KEYS.profile);
-    if (rawProfile) {
-      let parsedId = '';
-      try {
-        const parsed = JSON.parse(rawProfile) as { id?: unknown };
-        parsedId = typeof parsed?.id === 'string' ? parsed.id : '';
-      } catch {
-        parsedId = '';
-      }
-      // Only migrate into guest bucket if the legacy data truly belonged to a guest;
-      // if it belonged to a logged-in UUID account, isolate it in that user's own bucket.
-      const targetUserId = isUuid(parsedId) ? parsedId : null;
-      const targetKeys = getScopedKeys(targetUserId);
+          if (!localStorage.getItem(targetKeys.profile)) {
+            localStorage.setItem(targetKeys.profile, rawProfile);
+          }
+          const rawProg = localStorage.getItem(LEGACY_STORAGE_KEYS.progress);
+          if (rawProg && !localStorage.getItem(targetKeys.progress)) {
+            localStorage.setItem(targetKeys.progress, rawProg);
+          }
+          const rawSrs = localStorage.getItem(LEGACY_STORAGE_KEYS.srs);
+          if (rawSrs && !localStorage.getItem(targetKeys.srs)) {
+            localStorage.setItem(targetKeys.srs, rawSrs);
+          }
+          const rawMut = localStorage.getItem(LEGACY_STORAGE_KEYS.mutasyabihatSolved);
+          if (rawMut && !localStorage.getItem(targetKeys.mutasyabihatSolved)) {
+            localStorage.setItem(targetKeys.mutasyabihatSolved, rawMut);
+          }
+          const rawClaimed = localStorage.getItem(LEGACY_STORAGE_KEYS.claimedMissions);
+          if (rawClaimed && !localStorage.getItem(targetKeys.claimedMissions)) {
+            localStorage.setItem(targetKeys.claimedMissions, rawClaimed);
+          }
+          if (targetUserId === null) {
+            localStorage.setItem(GUEST_LAST_ACTIVE_KEY, String(Date.now()));
+          }
+        }
 
-      if (!localStorage.getItem(targetKeys.profile)) {
-        localStorage.setItem(targetKeys.profile, rawProfile);
+        // Clear old unscoped v1 keys so previous account data never leaks across accounts
+        Object.values(LEGACY_STORAGE_KEYS).forEach((k) => {
+          try {
+            localStorage.removeItem(k);
+          } catch {
+            // Ignore storage error
+          }
+        });
+        localStorage.setItem(STORAGE_MIGRATED_KEY, '1');
       }
-      const rawProg = localStorage.getItem(LEGACY_STORAGE_KEYS.progress);
-      if (rawProg && !localStorage.getItem(targetKeys.progress)) {
-        localStorage.setItem(targetKeys.progress, rawProg);
-      }
-      const rawSrs = localStorage.getItem(LEGACY_STORAGE_KEYS.srs);
-      if (rawSrs && !localStorage.getItem(targetKeys.srs)) {
-        localStorage.setItem(targetKeys.srs, rawSrs);
-      }
-      const rawMut = localStorage.getItem(LEGACY_STORAGE_KEYS.mutasyabihatSolved);
-      if (rawMut && !localStorage.getItem(targetKeys.mutasyabihatSolved)) {
-        localStorage.setItem(targetKeys.mutasyabihatSolved, rawMut);
-      }
-      const rawClaimed = localStorage.getItem(LEGACY_STORAGE_KEYS.claimedMissions);
-      if (rawClaimed && !localStorage.getItem(targetKeys.claimedMissions)) {
-        localStorage.setItem(targetKeys.claimedMissions, rawClaimed);
-      }
+    } catch {
+      // Ignore storage quota/access errors
     }
-
-    // Clear old unscoped v1 keys so previous account data never leaks across accounts
-    Object.values(LEGACY_STORAGE_KEYS).forEach((k) => {
-      try {
-        localStorage.removeItem(k);
-      } catch {
-        // Ignore storage error
-      }
-    });
-    localStorage.setItem(STORAGE_MIGRATED_KEY, '1');
-  } catch {
-    // Ignore storage quota/access errors
   }
+  pruneExpiredGuestStorage();
 }
 
 export function setActiveStorageScope(userId?: string | null): void {
@@ -418,6 +464,7 @@ export function saveClaimedMissionsLocal(ids: string[], scopeUserId?: string | n
       getScopedKeys(scopeUserId).claimedMissions,
       JSON.stringify({ date: getTodayDateString(), ids })
     );
+    touchGuestStorageActivity(scopeUserId);
   } catch {
     // Ignore storage quota
   }
@@ -443,6 +490,7 @@ export async function saveProfile(
       getScopedKeys(scopeUserId).profile,
       JSON.stringify(profileWithTimestamp)
     );
+    touchGuestStorageActivity(scopeUserId);
   } catch {
     // Ignore localStorage quota
   }
@@ -600,6 +648,7 @@ export function saveLevelProgressLocal(
   ensureLegacyStorageMigrated();
   try {
     localStorage.setItem(getScopedKeys(scopeUserId).progress, JSON.stringify(records));
+    touchGuestStorageActivity(scopeUserId);
   } catch {
     // Ignore storage error
   }
@@ -671,6 +720,7 @@ export async function saveSrsQueue(
   const scopeUserId = isUuid(userId) ? userId : null;
   try {
     localStorage.setItem(getScopedKeys(scopeUserId).srs, JSON.stringify(queue));
+    touchGuestStorageActivity(scopeUserId);
   } catch {
     // Ignore storage error
   }
@@ -836,6 +886,7 @@ export function saveSolvedMutasyabihatLocal(
   ensureLegacyStorageMigrated();
   try {
     localStorage.setItem(getScopedKeys(scopeUserId).mutasyabihatSolved, JSON.stringify(ids));
+    touchGuestStorageActivity(scopeUserId);
   } catch {
     // Ignore storage error
   }

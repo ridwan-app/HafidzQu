@@ -10,6 +10,11 @@ import {
 } from '../types';
 import { SURAH_CATALOG } from '../data/surahCatalog';
 import { getNormalizedDailyStats } from '../services/supabaseClient';
+import {
+  buildChunksForSurah,
+  getMaxUnlockedChunkIndex,
+  getSusunCompletedAyahSet,
+} from '../utils/ayahChunks';
 import { PlayerAvatar } from './PlayerAvatar';
 import islamicHeroBanner from '../assets/images/islamic_hero_clean_1797170905608.jpg';
 
@@ -380,6 +385,21 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     );
   }, [selectedDayOffset, focusSurah, selectableSurahs, progressRecords, dailyTargetAyahs]);
 
+  const selectedDayPlanLock = useMemo(() => {
+    if (!selectedDayPlan) return { locked: false, requiredLabel: '' };
+    const chunks = buildChunksForSurah(selectedDayPlan.surah);
+    const doneSet = getSusunCompletedAyahSet(progressRecords, selectedDayPlan.surah.number);
+    const maxIdx = getMaxUnlockedChunkIndex(chunks, doneSet);
+    const maxUnlockedAyah = chunks[maxIdx]?.end ?? selectedDayPlan.surah.ayahCount;
+    if (selectedDayPlan.rangeStart > maxUnlockedAyah) {
+      return {
+        locked: true,
+        requiredLabel: chunks[maxIdx]?.label || 'Ayat 1–10',
+      };
+    }
+    return { locked: false, requiredLabel: '' };
+  }, [selectedDayPlan, progressRecords]);
+
   // Independent resume planner for each of the 4 mode cards
   const modeResumePlans = useMemo(() => {
     const anNaba = juz30Surahs[0]!;
@@ -486,12 +506,17 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     <div className="space-y-3">
       {/* Mobile-Only Compact Top Header */}
       <header className="flex md:hidden items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 select-none">
-          <span className="text-[23px] font-black tracking-tight leading-none text-[#1E9E63]">
-            HafidzQu
-          </span>
-          <span aria-hidden="true" className="text-amber-400 text-sm leading-none -mt-2">
-            ✦
+        <div className="flex flex-col select-none leading-none">
+          <div className="inline-flex items-center gap-1">
+            <span className="text-[22px] font-black tracking-tight leading-none text-[#1E9E63]">
+              HafidzQu
+            </span>
+            <span aria-hidden="true" className="text-amber-400 text-sm leading-none -mt-2">
+              ✦
+            </span>
+          </div>
+          <span className="text-[10.5px] font-bold tracking-tight text-slate-500 mt-0.5">
+            Kunci Hafal Qur&apos;an
           </span>
         </div>
 
@@ -709,15 +734,19 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            if (!isApprovedAccount) {
+              onOpenProfil?.();
+              return;
+            }
             onQuickPlay({
               surah: modeResumePlans.sambung.surah,
               mode: 'sambung_ayat',
               difficulty: modeResumePlans.sambung.difficulty,
               rangeStart: modeResumePlans.sambung.rangeStart,
               rangeEnd: modeResumePlans.sambung.rangeEnd,
-            })
-          }
+            });
+          }}
           className="rounded-2xl p-3 sm:p-4 bg-gradient-to-b from-[#ECFAFF] to-[#D4EFFB] border-2 border-[#4EB7DF] border-b-4 border-b-[#2B94BE] shadow-[0_4px_10px_rgba(43,148,190,0.12)] active:translate-y-0.5 active:scale-[0.98] transition-all flex flex-col items-center justify-between gap-2 min-h-[100px] sm:min-h-[114px]"
         >
           <div className="flex items-center gap-2 w-full">
@@ -727,27 +756,41 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 Sambung Ayat
               </h2>
               <p className="text-[10.5px] font-bold text-sky-900/75 truncate">
-                {modeResumePlans.sambung.surah.nameLatin} ·{' '}
-                {modeResumePlans.sambung.rangeStart}–{modeResumePlans.sambung.rangeEnd}
+                {isApprovedAccount
+                  ? `${modeResumePlans.sambung.surah.nameLatin} · ${modeResumePlans.sambung.rangeStart}–${modeResumePlans.sambung.rangeEnd}`
+                  : accountStatus === 'pending'
+                  ? 'Menunggu admin'
+                  : 'Akun terdaftar'}
               </p>
             </div>
           </div>
-          <span className="px-3 py-0.5 rounded-full bg-[#369EC7] text-white text-[10.5px] font-extrabold tabular-nums whitespace-nowrap shadow-xs">
-            {modeProgress.sambungCount}/37 Juz 30
+          <span className="px-3 py-0.5 rounded-full bg-[#369EC7] text-white text-[10.5px] font-extrabold tabular-nums whitespace-nowrap shadow-xs inline-flex items-center gap-1">
+            {!isApprovedAccount ? (
+              <>
+                <Lock className="w-3 h-3" />
+                <span>{accountStatus === 'pending' ? 'Menunggu' : 'Terkunci'}</span>
+              </>
+            ) : (
+              `${modeProgress.sambungCount}/37 Juz 30`
+            )}
           </span>
         </button>
 
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            if (!isApprovedAccount) {
+              onOpenProfil?.();
+              return;
+            }
             onQuickPlay({
               surah: modeResumePlans.tadabbur.surah,
               mode: 'tadabbur',
               difficulty: modeResumePlans.tadabbur.difficulty,
               rangeStart: modeResumePlans.tadabbur.rangeStart,
               rangeEnd: modeResumePlans.tadabbur.rangeEnd,
-            })
-          }
+            });
+          }}
           className="rounded-2xl p-3 sm:p-4 bg-gradient-to-b from-[#FFF9E6] to-[#FFEDC0] border-2 border-[#E9B545] border-b-4 border-b-[#CC911A] shadow-[0_4px_10px_rgba(204,145,26,0.12)] active:translate-y-0.5 active:scale-[0.98] transition-all flex flex-col items-center justify-between gap-2 min-h-[100px] sm:min-h-[114px]"
         >
           <div className="flex items-center gap-2 w-full">
@@ -757,13 +800,23 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 Susun Arti
               </h2>
               <p className="text-[10.5px] font-bold text-amber-900/75 truncate">
-                {modeResumePlans.tadabbur.surah.nameLatin} ·{' '}
-                {modeResumePlans.tadabbur.rangeStart}–{modeResumePlans.tadabbur.rangeEnd}
+                {isApprovedAccount
+                  ? `${modeResumePlans.tadabbur.surah.nameLatin} · ${modeResumePlans.tadabbur.rangeStart}–${modeResumePlans.tadabbur.rangeEnd}`
+                  : accountStatus === 'pending'
+                  ? 'Menunggu admin'
+                  : 'Akun terdaftar'}
               </p>
             </div>
           </div>
-          <span className="px-3 py-0.5 rounded-full bg-[#DA9924] text-white text-[10.5px] font-extrabold tabular-nums whitespace-nowrap shadow-xs">
-            {modeProgress.tadabburCount}/37 Juz 30
+          <span className="px-3 py-0.5 rounded-full bg-[#DA9924] text-white text-[10.5px] font-extrabold tabular-nums whitespace-nowrap shadow-xs inline-flex items-center gap-1">
+            {!isApprovedAccount ? (
+              <>
+                <Lock className="w-3 h-3" />
+                <span>{accountStatus === 'pending' ? 'Menunggu' : 'Terkunci'}</span>
+              </>
+            ) : (
+              `${modeProgress.tadabburCount}/37 Juz 30`
+            )}
           </span>
         </button>
 
@@ -933,32 +986,39 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 </select>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  const plan = selectedDayPlan;
-                  closeTargetModal();
-                  onQuickPlay({
-                    surah: plan.surah,
-                    mode: 'susun_ayat',
-                    difficulty: 1,
-                    rangeStart: plan.rangeStart,
-                    rangeEnd: plan.rangeEnd,
-                  });
-                }}
-                className="w-full min-h-[46px] px-4 py-2 rounded-2xl bg-gradient-to-b from-[#34C77B] via-[#24B068] to-[#1A9354] border-2 border-[#7CEFB3]/60 border-b-4 border-b-[#116E3D] text-white text-sm font-black inline-flex items-center justify-center gap-2 active:translate-y-0.5 transition-all"
-              >
-                <Play className="w-4 h-4 fill-white text-white shrink-0" />
-                <span>
-                  {selectedDayItem.isToday
-                    ? dailyTargetReached
-                      ? 'Lanjut Latihan'
-                      : ayahsToday > 0
-                      ? 'Lanjut Target'
-                      : 'Mulai Target'
-                    : 'Mulai Lebih Awal'}
-                </span>
-              </button>
+              {selectedDayPlanLock.locked ? (
+                <div className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-slate-100 border-2 border-slate-200 text-slate-600 text-xs font-extrabold inline-flex items-center justify-center gap-2 text-center">
+                  <Lock className="w-4 h-4 shrink-0 text-slate-500" />
+                  <span>Tuntaskan {selectedDayPlanLock.requiredLabel} dulu untuk membuka bagian ini</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const plan = selectedDayPlan;
+                    closeTargetModal();
+                    onQuickPlay({
+                      surah: plan.surah,
+                      mode: 'susun_ayat',
+                      difficulty: 1,
+                      rangeStart: plan.rangeStart,
+                      rangeEnd: plan.rangeEnd,
+                    });
+                  }}
+                  className="w-full min-h-[46px] px-4 py-2 rounded-2xl bg-gradient-to-b from-[#34C77B] via-[#24B068] to-[#1A9354] border-2 border-[#7CEFB3]/60 border-b-4 border-b-[#116E3D] text-white text-sm font-black inline-flex items-center justify-center gap-2 active:translate-y-0.5 transition-all"
+                >
+                  <Play className="w-4 h-4 fill-white text-white shrink-0" />
+                  <span>
+                    {selectedDayItem.isToday
+                      ? dailyTargetReached
+                        ? 'Lanjut Latihan'
+                        : ayahsToday > 0
+                        ? 'Lanjut Target'
+                        : 'Mulai Target'
+                      : 'Mulai Lebih Awal'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

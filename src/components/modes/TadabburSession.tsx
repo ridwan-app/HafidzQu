@@ -1,21 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  RotateCcw,
   Star,
 } from 'lucide-react';
 import { AyahData, MufradatPair, SurahMeta, UserProfile } from '../../types';
-import { getArabicFontClass, getThemeClasses } from '../../utils/themeTokens';
+import { getArabicFontClass } from '../../utils/themeTokens';
 import {
   shuffleArray,
   tokenizeIndonesianTranslation,
 } from '../../utils/arabicTokenizer';
 import { getMufradatForSurah } from '../../data/mufradatBank';
 import { AudioPlayButton } from '../AudioPlayButton';
-import { PlayerAvatar } from '../PlayerAvatar';
 import { playAyahComplete, playGentleTap, playSoftHint } from '../../utils/soundEffects';
+import { SessionCelebration } from './SessionCelebration';
 import {
   AyahRosette,
   GAMEPLAY_CANVAS_BG,
@@ -58,7 +57,6 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
   onCompleteSession,
   onExit,
 }) => {
-  const theme = getThemeClasses();
   const arabicFontClass = getArabicFontClass(profile.arabicFontFamily);
 
   const [tab, setTab] = useState<TadabburTab>('susun_arti');
@@ -89,7 +87,9 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
   const [completedAyahNums, setCompletedAyahNums] = useState<number[]>([]);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [runNonce, setRunNonce] = useState(0);
   const [audioToggleSignal, setAudioToggleSignal] = useState(0);
+  const hasAutoFinishedRef = useRef(false);
 
   const currentAyah = ayahs[ayahIdx];
   const expectedChunks = useMemo(
@@ -112,7 +112,7 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
     setWrongId(null);
     setAyahSolved(false);
     setFeedback(null);
-  }, [ayahIdx, expectedChunks]);
+  }, [ayahIdx, expectedChunks, runNonce]);
 
   useEffect(() => {
     setShuffledMeanings(shuffleArray(mufradatList));
@@ -230,6 +230,8 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
   };
 
   const finishSession = () => {
+    if (hasAutoFinishedRef.current) return;
+    hasAutoFinishedRef.current = true;
     const accuracy =
       totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
     const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
@@ -247,6 +249,20 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
       completedAyahNumbers: allNumbers,
     });
   };
+
+  // Auto-open celebration immediately when finishing the last ayah or all mufradat pairs
+  useEffect(() => {
+    if (finished) return;
+    const susunArtiDone = tab === 'susun_arti' && ayahSolved && ayahIdx + 1 >= ayahs.length;
+    const mufradatDone =
+      tab === 'mufradat' && mufradatList.length > 0 && matchedArabics.size === mufradatList.length;
+    if (!susunArtiDone && !mufradatDone) return;
+    const timer = window.setTimeout(() => {
+      finishSession();
+    }, 520);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, tab, ayahSolved, ayahIdx, ayahs.length, matchedArabics.size, mufradatList.length]);
 
   const handleRequestExit = () => {
     if (completedAyahNums.length > 0 || placedIdx > 0 || matchedArabics.size > 0 || totalAttempts > 0) {
@@ -276,68 +292,12 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
     onExit();
   };
 
-  if (finished) {
-    const accuracy =
-      totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
-    const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
-    const xpEarned = Math.max(20, wordsMastered * 4);
-    return (
-      <div className={`${GAMEPLAY_CANVAS_BG} justify-center items-center p-4`}>
-        <MushafFrame className="w-full max-w-lg" innerClassName="text-center space-y-6">
-          <div className="flex flex-col items-center gap-3">
-            <PlayerAvatar profile={profile} size={86} shape="circle" />
-            <div className="flex items-center gap-2">
-              {[1, 2, 3].map((s) => (
-                <Star
-                  key={s}
-                  className={`w-8 h-8 ${
-                    s <= starsEarned
-                      ? 'text-amber-400 fill-amber-400'
-                      : 'text-slate-300'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-2xl font-black text-slate-900">
-              Susun Arti Selesai!
-            </h2>
-            <p className="text-sm font-bold text-slate-500">
-              QS. {surahMeta.nameLatin} · Akurasi{' '}
-              <span className="tabular-nums text-[#188652]">{accuracy}%</span> · +{xpEarned} XP
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setAyahIdx(0);
-                setMatchedArabics(new Set());
-                setSelectedArabic(null);
-                setTotalAttempts(0);
-                setCorrectAttempts(0);
-                setWordsMastered(0);
-                setCompletedAyahNums([]);
-                setFinished(false);
-              }}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm inline-flex items-center justify-center gap-2 ${theme.secondaryBtn}`}
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Ulangi</span>
-            </button>
-            <button
-              type="button"
-              onClick={onExit}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm ${GLOSSY_GREEN_CTA}`}
-            >
-              Kembali
-            </button>
-          </div>
-        </MushafFrame>
-      </div>
-    );
-  }
+  const finalAccuracy =
+    totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
+  const finalStarsEarned = finalAccuracy >= 90 ? 3 : finalAccuracy >= 70 ? 2 : 1;
+  const finalXpEarned = Math.max(20, wordsMastered * 4);
+  const firstAyahNum = ayahs[0]?.numberInSurah;
+  const lastAyahNum = ayahs[ayahs.length - 1]?.numberInSurah;
 
   const allMufradatMatched = matchedArabics.size === mufradatList.length;
   const progressPercent =
@@ -680,6 +640,31 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
         }}
         onSaveAndExit={handleSaveAndExit}
       />
+
+      {finished && (
+        <SessionCelebration
+          profile={profile}
+          title={`QS. ${surahMeta.nameLatin}`}
+          subtitle={`Susun Arti · Ayat ${firstAyahNum}–${lastAyahNum}`}
+          accuracy={finalAccuracy}
+          starsEarned={finalStarsEarned}
+          xpEarned={finalXpEarned}
+          repeatLabel="Ulangi"
+          onRepeat={() => {
+            hasAutoFinishedRef.current = false;
+            setAyahIdx(0);
+            setMatchedArabics(new Set());
+            setSelectedArabic(null);
+            setTotalAttempts(0);
+            setCorrectAttempts(0);
+            setWordsMastered(0);
+            setCompletedAyahNums([]);
+            setFinished(false);
+            setRunNonce((n) => n + 1);
+          }}
+          onExit={onExit}
+        />
+      )}
     </div>
   );
 };

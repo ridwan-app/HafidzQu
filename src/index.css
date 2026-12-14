@@ -48,9 +48,89 @@
   animation: gentle-shake 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Elegant session celebration animations */
+@keyframes celebrate-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes celebrate-star-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-18deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.18) rotate(6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes celebrate-confetti-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) rotate(0deg) scale(0.75);
+  }
+  14% {
+    opacity: 0.95;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-dx, 0px), var(--confetti-dy, 180px), 0)
+      rotate(var(--confetti-rot, 180deg)) scale(0.9);
+  }
+}
+
+@keyframes celebrate-halo-glow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.07);
+  }
+}
+
+.animate-celebrate-card {
+  animation: celebrate-card-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-celebrate-star {
+  animation: celebrate-star-pop 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-celebrate-confetti {
+  animation: celebrate-confetti-fall var(--confetti-dur, 2.4s) cubic-bezier(0.18, 0.65, 0.35, 1)
+    var(--confetti-delay, 0ms) both;
+}
+
+.animate-celebrate-halo {
+  animation: celebrate-halo-glow 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-gentle-shake {
+  .animate-gentle-shake,
+  .animate-celebrate-card,
+  .animate-celebrate-star,
+  .animate-celebrate-confetti,
+  .animate-celebrate-halo {
     animation: none;
+  }
+  .animate-celebrate-confetti {
+    display: none;
   }
 }
 

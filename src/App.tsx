@@ -57,6 +57,7 @@ import { fetchSurahContent, getCachedSurahNumbers } from './services/quranApi';
 import { buildAyahAudioUrl, getGlobalAyahNumber, SURAH_CATALOG } from './data/surahCatalog';
 import { MUTASYABIHAT_BANK } from './data/mutasyabihatBank';
 import { getThemeClasses } from './utils/themeTokens';
+import { buildChunksForSurah, isSusunAyahUnlocked } from './utils/ayahChunks';
 import { HomeDashboardView } from './components/HomeDashboardView';
 import { BelajarView } from './components/BelajarView';
 import { MabarSubTab, MabarView } from './components/MabarView';
@@ -519,8 +520,23 @@ export default function App() {
 
   // Launch a Surah learning session (fetching from AlQuran.cloud or cache)
   const handleLaunchSurahSession = async (config: LaunchConfig) => {
-    if (config.initialTasmiMode && !isApprovedAccount) {
-      setActiveTab('profil');
+    if (!isApprovedAccount) {
+      const allowedForGuest =
+        config.mode === 'susun_ayat' &&
+        !config.initialTasmiMode &&
+        !config.mabarChallengeCode &&
+        config.surah.juz === 30;
+      if (!allowedForGuest) {
+        setActiveTab('profil');
+        return;
+      }
+    }
+    if (
+      config.mode === 'susun_ayat' &&
+      !config.initialTasmiMode &&
+      !config.mabarChallengeCode &&
+      !isSusunAyahUnlocked(config.surah, config.rangeStart, progressRecords)
+    ) {
       return;
     }
     setLoadError(null);
@@ -874,10 +890,19 @@ export default function App() {
         a.numberInSurah <= activeSession.rangeEnd
     );
 
+    const surahChunks =
+      activeSession.mode === 'susun_ayat' &&
+      !activeSession.mabarChallengeCode &&
+      !activeSession.initialTasmiMode
+        ? buildChunksForSurah(activeSession.surah)
+        : [];
+    const nextSusunChunk = surahChunks.find((c) => c.start > activeSession.rangeEnd);
+
     return (
       <div className="min-h-dvh w-full">
         {activeSession.mode === 'susun_ayat' ? (
           <SusunAyatSession
+            key={`${activeSession.surah.number}-${activeSession.rangeStart}-${activeSession.rangeEnd}`}
             title={`QS. ${activeSession.surah.nameLatin}`}
             subtitle={`Juz ${activeSession.surah.juz}`}
             items={slicedAyahs.map((ayah) => ({
@@ -917,6 +942,22 @@ export default function App() {
                 mabarChallengeCode: activeSession.mabarChallengeCode,
                 startedAtMs: activeSession.startedAtMs,
               })
+            }
+            nextChunkLabel={nextSusunChunk?.label}
+            onContinueNextChunk={
+              nextSusunChunk
+                ? () =>
+                    setActiveSession((prev) =>
+                      prev && prev.kind === 'surah'
+                        ? {
+                            ...prev,
+                            rangeStart: nextSusunChunk.start,
+                            rangeEnd: nextSusunChunk.end,
+                            startedAtMs: Date.now(),
+                          }
+                        : prev
+                    )
+                : undefined
             }
             onExit={() => {
               if (activeSession.mabarChallengeCode) {
@@ -1021,13 +1062,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateToTab('beranda')}
-            className="inline-flex items-center gap-1 select-none whitespace-nowrap shrink-0"
+            className="flex flex-col items-start select-none whitespace-nowrap shrink-0 leading-none"
           >
-            <span className="text-[23px] font-black tracking-tight leading-none text-[#1E9E63]">
-              HafidzQu
+            <span className="inline-flex items-center gap-1">
+              <span className="text-[22px] font-black tracking-tight leading-none text-[#1E9E63]">
+                HafidzQu
+              </span>
+              <span aria-hidden="true" className="text-amber-400 text-sm leading-none -mt-2">
+                ✦
+              </span>
             </span>
-            <span aria-hidden="true" className="text-amber-400 text-sm leading-none -mt-2">
-              ✦
+            <span className="text-[10.5px] font-bold tracking-tight text-slate-500 mt-0.5">
+              Kunci Hafal Qur&apos;an
             </span>
           </button>
 
@@ -1315,9 +1361,13 @@ export default function App() {
                     solvedMutasyabihat={solvedMutasyabihat}
                     initialChallengeCode={pendingChallengeCode}
                     onClearInitialChallengeCode={() => setPendingChallengeCode(null)}
-                    onStartMurajaahDrill={(items) =>
-                      setActiveSession({ kind: 'murajaah', items })
-                    }
+                    onStartMurajaahDrill={(items) => {
+                      if (!isApprovedAccount) {
+                        navigateToTab('profil');
+                        return;
+                      }
+                      setActiveSession({ kind: 'murajaah', items });
+                    }}
                     onRemoveSrsItem={handleRemoveSrsItem}
                     onSolveMutasyabihat={handleSolveMutasyabihat}
                     onStartMabarChallenge={(room: MabarChallengeRoom) => {

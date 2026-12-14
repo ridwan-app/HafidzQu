@@ -9,7 +9,6 @@ import {
   Lightbulb,
   Lock,
   Mic,
-  RotateCcw,
   Star,
 } from 'lucide-react';
 import {
@@ -24,10 +23,10 @@ import {
   tokenizeArabicAyah,
 } from '../../utils/arabicTokenizer';
 import { AudioPlayButton } from '../AudioPlayButton';
-import { PlayerAvatar } from '../PlayerAvatar';
 import { playAyahComplete, playGentleTap, playSoftHint } from '../../utils/soundEffects';
 import { TasmiEvaluationResponse } from '../../services/tasmiService';
 import { TasmiVoicePanel } from './TasmiVoicePanel';
+import { SessionCelebration } from './SessionCelebration';
 import {
   AyahRosette,
   GAMEPLAY_CANVAS_BG,
@@ -79,6 +78,8 @@ interface SusunAyatSessionProps {
     completedAyahNumbers?: number[];
     isPartialExit?: boolean;
   }) => void;
+  nextChunkLabel?: string;
+  onContinueNextChunk?: () => void;
   onExit: () => void;
 }
 
@@ -97,6 +98,8 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
   onRecordMistake,
   onAyahDrillOutcome,
   onCompleteSession,
+  nextChunkLabel,
+  onContinueNextChunk,
   onExit,
 }) => {
   const theme = getThemeClasses();
@@ -124,8 +127,10 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
   const [completedAyahNums, setCompletedAyahNums] = useState<number[]>([]);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [sessionFinished, setSessionFinished] = useState(false);
+  const [runNonce, setRunNonce] = useState(0);
   const [audioToggleSignal, setAudioToggleSignal] = useState(0);
 
+  const hasAutoFinishedRef = useRef(false);
   const mushafViewportRef = useRef<HTMLDivElement | null>(null);
   const currentSlotRef = useRef<HTMLSpanElement | null>(null);
 
@@ -171,7 +176,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     setTasmiResult(null);
     setAyahCompleted(false);
     setAyahHadMistake(false);
-  }, [currentIndex, difficulty, currentItem, expectedTokens, allContextArabic]);
+  }, [currentIndex, difficulty, currentItem, expectedTokens, allContextArabic, runNonce]);
 
   // Smoothly shift finished lines upward inside the ~3-line Mushaf viewport as the active slot moves
   useEffect(() => {
@@ -197,6 +202,8 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     if (currentIndex + 1 < items.length) {
       setCurrentIndex((i) => i + 1);
     } else {
+      if (hasAutoFinishedRef.current) return;
+      hasAutoFinishedRef.current = true;
       const accuracy =
         totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
       const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
@@ -224,14 +231,21 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     onCompleteSession,
   ]);
 
-  // In Tap mode, smoothly flow straight into the next ayah in the continuous Mushaf after a short celebratory pause
+  // Smoothly auto-advance to next ayah in Tap mode, and auto-open celebration immediately upon finishing the last ayah
   useEffect(() => {
-    if (!ayahCompleted || tasmiMode || currentIndex + 1 >= items.length) return;
-    const timer = window.setTimeout(() => {
-      setCurrentIndex((i) => (i + 1 < items.length ? i + 1 : i));
-    }, 520);
-    return () => window.clearTimeout(timer);
-  }, [ayahCompleted, tasmiMode, currentIndex, items.length]);
+    if (!ayahCompleted || sessionFinished) return;
+    if (currentIndex + 1 < items.length) {
+      if (tasmiMode) return;
+      const timer = window.setTimeout(() => {
+        setCurrentIndex((i) => (i + 1 < items.length ? i + 1 : i));
+      }, 520);
+      return () => window.clearTimeout(timer);
+    }
+    const finishTimer = window.setTimeout(() => {
+      handleNextAyah();
+    }, 480);
+    return () => window.clearTimeout(finishTimer);
+  }, [ayahCompleted, sessionFinished, tasmiMode, currentIndex, items.length, handleNextAyah]);
 
   // Desktop keyboard shortcuts: Space toggles Qari audio, Enter advances completed ayah
   useEffect(() => {
@@ -458,93 +472,35 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     ((currentIndex + (ayahCompleted ? 1 : 0)) / Math.max(1, items.length)) * 100
   );
 
-  // Session completion screen
-  if (sessionFinished) {
-    const accuracy =
-      totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
-    const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
-    const xpEarned = Math.max(15, wordsMastered * 4 + (difficulty - 1) * 15);
+  const finalAccuracy =
+    totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
+  const finalStarsEarned = finalAccuracy >= 90 ? 3 : finalAccuracy >= 70 ? 2 : 1;
+  const finalXpEarned = Math.max(15, wordsMastered * 4 + (difficulty - 1) * 15);
+  const firstAyahNum = items[0]?.ayah.numberInSurah;
+  const lastAyahNum = items[items.length - 1]?.ayah.numberInSurah;
+  const rangeSummary =
+    isMurajaahDrill || firstAyahNum === undefined || lastAyahNum === undefined
+      ? `${items.length} ayat selesai`
+      : firstAyahNum === lastAyahNum
+      ? `Ayat ${firstAyahNum} · Lv ${difficulty}`
+      : `Ayat ${firstAyahNum}–${lastAyahNum} · Lv ${difficulty}`;
+  const canAdvanceLevel =
+    !isMurajaahDrill && !onContinueNextChunk && Boolean(onChangeDifficulty) && difficulty < 3;
+  const nextLevel = (difficulty + 1) as SusunDifficulty;
 
-    return (
-      <div className={`${GAMEPLAY_CANVAS_BG} justify-center items-center p-4`}>
-        <MushafFrame className="w-full max-w-lg" innerClassName="text-center space-y-6">
-          <div className="flex flex-col items-center gap-3">
-            <PlayerAvatar profile={profile} size={86} shape="circle" />
-            <div className="flex items-center gap-2">
-              {[1, 2, 3].map((s) => (
-                <Star
-                  key={s}
-                  className={`w-8 h-8 ${
-                    s <= starsEarned
-                      ? 'text-amber-400 fill-amber-400 drop-shadow-xs'
-                      : 'text-slate-300'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <h2 className="text-2xl font-black text-slate-900">
-              Alhamdulillah, Sesi Selesai!
-            </h2>
-            <p className="text-sm font-bold text-slate-500">
-              {title} · {items.length} ayat selesai
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="p-3 rounded-2xl bg-white/85 border border-[#E5D7B6]">
-              <p className="text-[11px] font-bold text-slate-500">Akurasi</p>
-              <p className="text-xl font-black tabular-nums mt-0.5 text-[#188652]">
-                {accuracy}%
-              </p>
-            </div>
-            <div className="p-3 rounded-2xl bg-white/85 border border-[#E5D7B6]">
-              <p className="text-[11px] font-bold text-slate-500">Kata</p>
-              <p className="text-xl font-black tabular-nums mt-0.5 text-slate-900">
-                {wordsMastered}
-              </p>
-            </div>
-            <div className="p-3 rounded-2xl bg-white/85 border border-[#E5D7B6]">
-              <p className="text-[11px] font-bold text-slate-500">XP</p>
-              <p className="text-xl font-black tabular-nums mt-0.5 text-amber-600">
-                +{xpEarned}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentIndex(0);
-                setHearts(5);
-                setHintsLeft(3);
-                setCombo(0);
-                setTotalAttempts(0);
-                setCorrectAttempts(0);
-                setWordsMastered(0);
-                setCompletedAyahNums([]);
-                setSessionFinished(false);
-              }}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm inline-flex items-center justify-center gap-2 ${theme.secondaryBtn}`}
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>Ulangi Sesi</span>
-            </button>
-            <button
-              type="button"
-              onClick={onExit}
-              className={`flex-1 min-h-[48px] px-4 py-3 text-sm inline-flex items-center justify-center gap-2 ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>Kembali</span>
-            </button>
-          </div>
-        </MushafFrame>
-      </div>
-    );
-  }
+  const resetSessionState = () => {
+    hasAutoFinishedRef.current = false;
+    setCurrentIndex(0);
+    setHearts(5);
+    setHintsLeft(3);
+    setCombo(0);
+    setTotalAttempts(0);
+    setCorrectAttempts(0);
+    setWordsMastered(0);
+    setCompletedAyahNums([]);
+    setSessionFinished(false);
+    setRunNonce((n) => n + 1);
+  };
 
   return (
     <div className={GAMEPLAY_CANVAS_BG}>
@@ -987,6 +943,44 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
         }}
         onSaveAndExit={!isMurajaahDrill ? handleSaveAndExit : undefined}
       />
+
+      {sessionFinished && (
+        <SessionCelebration
+          profile={profile}
+          title={title}
+          subtitle={rangeSummary}
+          accuracy={finalAccuracy}
+          starsEarned={finalStarsEarned}
+          xpEarned={finalXpEarned}
+          unlockedHint={
+            nextChunkLabel
+              ? `${nextChunkLabel} kini terbuka!`
+              : canAdvanceLevel
+              ? `Siap coba Level ${nextLevel}?`
+              : undefined
+          }
+          nextActionLabel={
+            nextChunkLabel && onContinueNextChunk
+              ? `Lanjut ${nextChunkLabel}`
+              : canAdvanceLevel
+              ? `Coba Level ${nextLevel}`
+              : undefined
+          }
+          onNextAction={
+            nextChunkLabel && onContinueNextChunk
+              ? onContinueNextChunk
+              : canAdvanceLevel && onChangeDifficulty
+              ? () => {
+                  onChangeDifficulty(nextLevel);
+                  resetSessionState();
+                }
+              : undefined
+          }
+          repeatLabel="Ulangi"
+          onRepeat={resetSessionState}
+          onExit={onExit}
+        />
+      )}
     </div>
   );
 };

@@ -99,3 +99,38 @@ export function playAyahComplete(enabled: boolean): void {
     // Ignore
   }
 }
+
+export function playSessionCelebration(enabled: boolean): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  try {
+    // Warm, joyful ascending harmonic fanfare (C5 - E5 - G5 - B5 - C6)
+    const melody = [
+      { freq: 523.25, offset: 0, dur: 0.32, vol: 0.055 },
+      { freq: 659.25, offset: 0.09, dur: 0.32, vol: 0.055 },
+      { freq: 783.99, offset: 0.18, dur: 0.36, vol: 0.06 },
+      { freq: 987.77, offset: 0.28, dur: 0.36, vol: 0.05 },
+      { freq: 1046.5, offset: 0.37, dur: 0.65, vol: 0.065 },
+    ];
+    melody.forEach((n) => {
+      const start = ctx.currentTime + n.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(n.vol, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + n.dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + n.dur + 0.02);
+    });
+  } catch {
+    // Ignore audio context restriction errors
+  }
+}
