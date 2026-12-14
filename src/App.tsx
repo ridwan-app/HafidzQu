@@ -896,7 +896,22 @@ export default function App() {
       !activeSession.initialTasmiMode
         ? buildChunksForSurah(activeSession.surah)
         : [];
-    const nextSusunChunk = surahChunks.find((c) => c.start > activeSession.rangeEnd);
+    const nextSusunChunk = activeSession.initialTasmiMode
+      ? activeSession.mode === 'susun_ayat' &&
+        !activeSession.mabarChallengeCode &&
+        activeSession.rangeEnd < activeSession.surah.ayahCount
+        ? (() => {
+            const span = Math.max(1, activeSession.rangeEnd - activeSession.rangeStart + 1);
+            const nextStart = activeSession.rangeEnd + 1;
+            const nextEnd = Math.min(activeSession.surah.ayahCount, nextStart + span - 1);
+            return {
+              label: nextStart === nextEnd ? `Ayat ${nextStart}` : `Ayat ${nextStart}–${nextEnd}`,
+              start: nextStart,
+              end: nextEnd,
+            };
+          })()
+        : undefined
+      : surahChunks.find((c) => c.start > activeSession.rangeEnd);
 
     return (
       <div className="min-h-dvh w-full">

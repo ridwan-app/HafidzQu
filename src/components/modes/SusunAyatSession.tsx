@@ -23,8 +23,14 @@ import {
   tokenizeArabicAyah,
 } from '../../utils/arabicTokenizer';
 import { AudioPlayButton } from '../AudioPlayButton';
-import { playAyahComplete, playGentleTap, playSoftHint } from '../../utils/soundEffects';
+import {
+  playAyahComplete,
+  playGentleTap,
+  playSessionCelebration,
+  playSoftHint,
+} from '../../utils/soundEffects';
 import { TasmiEvaluationResponse } from '../../services/tasmiService';
+import { FlaggedLiveWord } from '../../utils/arabicSpeechMatcher';
 import { TasmiVoicePanel } from './TasmiVoicePanel';
 import { SessionCelebration } from './SessionCelebration';
 import {
@@ -129,8 +135,16 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
   const [sessionFinished, setSessionFinished] = useState(false);
   const [runNonce, setRunNonce] = useState(0);
   const [audioToggleSignal, setAudioToggleSignal] = useState(0);
+  const [flaggedWordsMap, setFlaggedWordsMap] = useState<Record<number, FlaggedLiveWord>>({});
+
+  const flaggedWordsList = useMemo(
+    () =>
+      Object.values(flaggedWordsMap).sort((a, b) => a.wordIndex - b.wordIndex),
+    [flaggedWordsMap]
+  );
 
   const hasAutoFinishedRef = useRef(false);
+  const pendingPlacedForIndexRef = useRef<{ index: number; placed: number } | null>(null);
   const mushafViewportRef = useRef<HTMLDivElement | null>(null);
   const currentSlotRef = useRef<HTMLSpanElement | null>(null);
 
@@ -142,15 +156,50 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     [items]
   );
 
+  // Flattened full-range words + offsets for continuous multi-ayah Live Tasmi'
+  const { allRangeWords, rangeWordOffsets, rangeArabicCombined } = useMemo(() => {
+    const flat: string[] = [];
+    const offsets: number[] = [];
+    for (const tokens of tokenizedItems) {
+      offsets.push(flat.length);
+      for (const t of tokens) flat.push(t);
+    }
+    const combined = items.map((it) => it.ayah.arabic).join(' ۝ ');
+    return {
+      allRangeWords: flat,
+      rangeWordOffsets: offsets,
+      rangeArabicCombined: combined,
+    };
+  }, [tokenizedItems, items]);
+
   const expectedTokens = useMemo(
     () => tokenizedItems[currentIndex] || [],
     [tokenizedItems, currentIndex]
   );
 
-  // Build word bank whenever active ayah or difficulty changes
+  const currentAyahIdentityKey = currentItem
+    ? `${currentItem.surahNumber}:${currentItem.ayah.numberInSurah}`
+    : '';
+
+  const expectedTokensRef = useRef<string[]>(expectedTokens);
+  const allContextArabicRef = useRef<string[]>(allContextArabic);
+  const sessionFinishedRef = useRef<boolean>(sessionFinished);
+
+  expectedTokensRef.current = expectedTokens;
+  allContextArabicRef.current = allContextArabic;
+  sessionFinishedRef.current = sessionFinished;
+
+  const globalPlacedCount = sessionFinished
+    ? allRangeWords.length
+    : (rangeWordOffsets[currentIndex] ?? 0) + placedCount;
+
+  // Build word bank ONLY when the active ayah identity, difficulty, or manual repeat changes.
+  // Never depend on unstable array references from parent re-renders (e.g. when onCompleteSession updates App state),
+  // otherwise the final ayah gets wiped back to placedCount = 0 right as the session completes!
   useEffect(() => {
-    if (!currentItem) return;
-    const baseTiles: WordTile[] = expectedTokens.map((word, idx) => ({
+    if (!currentAyahIdentityKey || sessionFinishedRef.current) return;
+    const tokensForAyah = expectedTokensRef.current;
+    const baseTiles: WordTile[] = tokensForAyah.map((word, idx) => ({
       id: `w-${currentIndex}-${idx}`,
       text: word,
       isDistractor: false,
@@ -158,7 +207,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
 
     let fullTiles = [...baseTiles];
     if (difficulty === 3) {
-      const distractors = pickSmartDistractors(expectedTokens, allContextArabic, 2);
+      const distractors = pickSmartDistractors(tokensForAyah, allContextArabicRef.current, 2);
       const distractorTiles: WordTile[] = distractors.map((word, idx) => ({
         id: `d-${currentIndex}-${idx}`,
         text: word,
@@ -167,24 +216,48 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
       fullTiles = [...baseTiles, ...distractorTiles];
     }
 
+    const pending =
+      pendingPlacedForIndexRef.current && pendingPlacedForIndexRef.current.index === currentIndex
+        ? pendingPlacedForIndexRef.current.placed
+        : 0;
+    pendingPlacedForIndexRef.current = null;
+
+    const clampedInitialPlaced = Math.max(0, Math.min(tokensForAyah.length, pending));
+    const initialUsed = new Set<string>();
+    for (let i = 0; i < clampedInitialPlaced; i++) {
+      const targetWord = tokensForAyah[i];
+      const match = baseTiles.find((t) => !initialUsed.has(t.id) && t.text === targetWord);
+      if (match) initialUsed.add(match.id);
+    }
+
     setTiles(shuffleArray(fullTiles));
-    setPlacedCount(0);
-    setUsedTileIds(new Set());
+    setPlacedCount(clampedInitialPlaced);
+    setUsedTileIds(initialUsed);
     setJustMatchedTileId(null);
     setWrongTileId(null);
     setFeedbackMessage(null);
     setTasmiResult(null);
-    setAyahCompleted(false);
+    setAyahCompleted(clampedInitialPlaced >= tokensForAyah.length && tokensForAyah.length > 0);
     setAyahHadMistake(false);
-  }, [currentIndex, difficulty, currentItem, expectedTokens, allContextArabic, runNonce]);
+  }, [currentIndex, currentAyahIdentityKey, difficulty, runNonce]);
 
-  // Smoothly shift finished lines upward inside the ~3-line Mushaf viewport as the active slot moves
+  // Smoothly shift finished lines upward inside the ~3-line Mushaf viewport as the active slot moves,
+  // and keep the completed final ayah scrolled cleanly into view.
   useEffect(() => {
     const viewport = mushafViewportRef.current;
-    const activeSlot = currentSlotRef.current;
-    if (!viewport || !activeSlot) return;
+    if (!viewport) return;
 
     const frame = window.requestAnimationFrame(() => {
+      const activeSlot = currentSlotRef.current;
+      if (!activeSlot) {
+        if (ayahCompleted || sessionFinished) {
+          viewport.scrollTo({
+            top: viewport.scrollHeight,
+            behavior: 'smooth',
+          });
+        }
+        return;
+      }
       const vpRect = viewport.getBoundingClientRect();
       const slotRect = activeSlot.getBoundingClientRect();
       const relativeTop = slotRect.top - vpRect.top + viewport.scrollTop;
@@ -196,7 +269,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [currentIndex, placedCount, difficulty, ayahCompleted]);
+  }, [currentIndex, placedCount, difficulty, ayahCompleted, sessionFinished]);
 
   const handleNextAyah = useCallback(() => {
     if (currentIndex + 1 < items.length) {
@@ -209,7 +282,11 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
       const starsEarned = accuracy >= 90 ? 3 : accuracy >= 70 ? 2 : 1;
       const xpEarned = Math.max(15, wordsMastered * 4 + (difficulty - 1) * 15);
       const allDoneNumbers = items.map((it) => it.ayah.numberInSurah);
+      sessionFinishedRef.current = true;
       setSessionFinished(true);
+      if (tasmiMode) {
+        playSessionCelebration(profile.soundEnabled);
+      }
       onCompleteSession({
         accuracy,
         wordsMastered,
@@ -228,6 +305,8 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     correctAttempts,
     wordsMastered,
     difficulty,
+    tasmiMode,
+    profile.soundEnabled,
     onCompleteSession,
   ]);
 
@@ -410,6 +489,136 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     setFeedbackMessage('Hati dipulihkan. Tenangkan bacaan dan lanjutkan perlahan.');
   };
 
+  const handleTasmiRangeLiveProgress = (
+    globalMatchedWords: number,
+    runFlaggedWords: FlaggedLiveWord[] = [],
+    runStartWordIndex = 0
+  ) => {
+    if (!currentItem || sessionFinished) return;
+    const totalRangeWords = allRangeWords.length;
+    const clampedGlobal = Math.max(0, Math.min(totalRangeWords, globalMatchedWords));
+    const prevGlobal = (rangeWordOffsets[currentIndex] ?? 0) + placedCount;
+
+    // Reconcile amber soft-warning flags for the active listening run [runStartWordIndex, clampedGlobal)
+    if (clampedGlobal > runStartWordIndex) {
+      setFlaggedWordsMap((prev) => {
+        const next: Record<number, FlaggedLiveWord> = { ...prev };
+        let changed = false;
+
+        for (let idx = runStartWordIndex; idx < clampedGlobal; idx++) {
+          if (idx in next) {
+            delete next[idx];
+            changed = true;
+          }
+        }
+        for (const fw of runFlaggedWords) {
+          if (fw.wordIndex >= runStartWordIndex && fw.wordIndex < clampedGlobal) {
+            const existing = prev[fw.wordIndex];
+            if (
+              !existing ||
+              existing.reason !== fw.reason ||
+              existing.heardText !== fw.heardText
+            ) {
+              changed = true;
+            }
+            next[fw.wordIndex] = fw;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    if (clampedGlobal <= prevGlobal) return;
+
+    const newlyMatched = clampedGlobal - prevGlobal;
+    setFeedbackMessage(null);
+    setTotalAttempts((n) => n + newlyMatched);
+    setCorrectAttempts((n) => n + newlyMatched);
+    setWordsMastered((n) => n + newlyMatched);
+    setCombo((c) => c + newlyMatched);
+
+    // Determine which ayah and word offset this global position maps to
+    let targetAyahIdx = currentIndex;
+    let remaining = clampedGlobal;
+    for (let i = 0; i < tokenizedItems.length; i++) {
+      const len = tokenizedItems[i].length;
+      if (remaining < len) {
+        targetAyahIdx = i;
+        break;
+      }
+      remaining -= len;
+      targetAyahIdx = i;
+    }
+
+    // Whole range completed: immediately reveal the final word in full inside the Mushaf,
+    // then let the smooth 480ms auto-finish timer transition to the completion & AI Tahsin card.
+    if (clampedGlobal >= totalRangeWords) {
+      const lastIdx = items.length - 1;
+      const lastLen = tokenizedItems[lastIdx]?.length ?? 0;
+      const allDoneNumbers = items.map((it) => it.ayah.numberInSurah);
+
+      if (isMurajaahDrill && onAyahDrillOutcome) {
+        for (let i = currentIndex; i < items.length; i++) {
+          const srsId = items[i]?.srsItemId;
+          if (srsId) onAyahDrillOutcome(srsId, i === currentIndex ? ayahHadMistake : false);
+        }
+      }
+
+      if (lastIdx !== currentIndex) {
+        pendingPlacedForIndexRef.current = { index: lastIdx, placed: lastLen };
+        setCurrentIndex(lastIdx);
+      } else {
+        setPlacedCount(lastLen);
+        setAyahCompleted(true);
+      }
+
+      setCompletedAyahNums(allDoneNumbers);
+      playAyahComplete(profile.soundEnabled);
+      return;
+    }
+
+    // Still inside the same ayah
+    if (targetAyahIdx === currentIndex) {
+      const nextPlaced = remaining;
+      const nextUsed = new Set(usedTileIds);
+      for (let i = placedCount; i < nextPlaced; i++) {
+        const expectedWord = expectedTokens[i];
+        const matchingTile = tiles.find(
+          (t) => !t.isDistractor && !nextUsed.has(t.id) && t.text === expectedWord
+        );
+        if (matchingTile) nextUsed.add(matchingTile.id);
+      }
+      setUsedTileIds(nextUsed);
+      setPlacedCount(nextPlaced);
+      playGentleTap(profile.soundEnabled);
+      return;
+    }
+
+    // Crossed one or more ayah boundaries seamlessly without stopping the mic!
+    const newlyCompletedNums: number[] = [];
+    for (let i = currentIndex; i < targetAyahIdx; i++) {
+      const itemDone = items[i];
+      if (itemDone) {
+        newlyCompletedNums.push(itemDone.ayah.numberInSurah);
+        if (isMurajaahDrill && itemDone.srsItemId && onAyahDrillOutcome) {
+          onAyahDrillOutcome(itemDone.srsItemId, i === currentIndex ? ayahHadMistake : false);
+        }
+      }
+    }
+
+    if (newlyCompletedNums.length > 0) {
+      setCompletedAyahNums((prev) => {
+        const merged = new Set(prev);
+        newlyCompletedNums.forEach((n) => merged.add(n));
+        return Array.from(merged);
+      });
+    }
+
+    pendingPlacedForIndexRef.current = { index: targetAyahIdx, placed: remaining };
+    setCurrentIndex(targetAyahIdx);
+    playAyahComplete(profile.soundEnabled);
+  };
+
   const handleTasmiResult = (result: TasmiEvaluationResponse) => {
     if (!currentItem || ayahCompleted) return;
     setTasmiResult(result);
@@ -478,18 +687,25 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
   const finalXpEarned = Math.max(15, wordsMastered * 4 + (difficulty - 1) * 15);
   const firstAyahNum = items[0]?.ayah.numberInSurah;
   const lastAyahNum = items[items.length - 1]?.ayah.numberInSurah;
+  const maxDifficulty: SusunDifficulty = tasmiMode ? 2 : 3;
+  const effectiveDifficulty: SusunDifficulty =
+    tasmiMode && difficulty === 3 ? 2 : difficulty;
   const rangeSummary =
     isMurajaahDrill || firstAyahNum === undefined || lastAyahNum === undefined
       ? `${items.length} ayat selesai`
       : firstAyahNum === lastAyahNum
-      ? `Ayat ${firstAyahNum} · Lv ${difficulty}`
-      : `Ayat ${firstAyahNum}–${lastAyahNum} · Lv ${difficulty}`;
+      ? `Ayat ${firstAyahNum} · Lv ${effectiveDifficulty}`
+      : `Ayat ${firstAyahNum}–${lastAyahNum} · Lv ${effectiveDifficulty}`;
   const canAdvanceLevel =
-    !isMurajaahDrill && !onContinueNextChunk && Boolean(onChangeDifficulty) && difficulty < 3;
-  const nextLevel = (difficulty + 1) as SusunDifficulty;
+    !isMurajaahDrill &&
+    !onContinueNextChunk &&
+    Boolean(onChangeDifficulty) &&
+    effectiveDifficulty < maxDifficulty;
+  const nextLevel = (effectiveDifficulty + 1) as SusunDifficulty;
 
   const resetSessionState = () => {
     hasAutoFinishedRef.current = false;
+    sessionFinishedRef.current = false;
     setCurrentIndex(0);
     setHearts(5);
     setHintsLeft(3);
@@ -498,6 +714,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
     setCorrectAttempts(0);
     setWordsMastered(0);
     setCompletedAyahNums([]);
+    setFlaggedWordsMap({});
     setSessionFinished(false);
     setRunNonce((n) => n + 1);
   };
@@ -571,8 +788,11 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
               role="group"
               aria-label="Pilih tingkat kesulitan"
             >
-              {([1, 2, 3] as SusunDifficulty[]).map((lv) => {
-                const active = difficulty === lv;
+              {(tasmiMode
+                ? ([1, 2] as SusunDifficulty[])
+                : ([1, 2, 3] as SusunDifficulty[])
+              ).map((lv) => {
+                const active = effectiveDifficulty === lv;
                 return (
                   <button
                     key={lv}
@@ -624,19 +844,28 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
               {items.map((item, itemIdx) => {
                 const tokens = tokenizedItems[itemIdx] || [];
                 const isCompletedAyah =
-                  itemIdx < currentIndex || (itemIdx === currentIndex && ayahCompleted);
-                const isActiveAyah = itemIdx === currentIndex;
+                  sessionFinished ||
+                  itemIdx < currentIndex ||
+                  (itemIdx === currentIndex && ayahCompleted);
+                const isActiveAyah = itemIdx === currentIndex && !sessionFinished;
 
                 return (
                   <React.Fragment key={`mushaf-ayah-${item.surahNumber}-${item.ayah.numberInSurah}-${itemIdx}`}>
                     {tokens.map((word, wordIdx) => {
-                      // 1. Previous completed ayahs -> serene emerald ink
-                      if (itemIdx < currentIndex) {
+                      const globalWordIdx = (rangeWordOffsets[itemIdx] ?? 0) + wordIdx;
+                      const isFlaggedAmber = Boolean(flaggedWordsMap[globalWordIdx]);
+
+                      // 1. Previous completed ayahs (or all ayahs once session finishes) -> serene emerald ink (or warm amber if soft-flagged)
+                      if (sessionFinished || itemIdx < currentIndex) {
                         return (
                           <span
                             key={`w-${itemIdx}-${wordIdx}`}
                             style={{ fontSize: `${profile.arabicFontSize}px` }}
-                            className={`${arabicFontClass} text-[#1A6B45] inline-block mx-1`}
+                            className={`${arabicFontClass} inline-block mx-1 ${
+                              isFlaggedAmber
+                                ? 'text-amber-700 bg-amber-100/85 rounded-lg px-1 underline decoration-amber-400 decoration-2 underline-offset-4'
+                                : 'text-[#1A6B45]'
+                            }`}
                           >
                             {word}
                           </span>
@@ -653,7 +882,11 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
                             <span
                               key={`w-${itemIdx}-${wordIdx}`}
                               style={{ fontSize: `${profile.arabicFontSize}px` }}
-                              className={`${arabicFontClass} text-[#14171A] inline-block mx-1 transition-colors duration-200`}
+                              className={`${arabicFontClass} inline-block mx-1 transition-colors duration-200 ${
+                                isFlaggedAmber
+                                  ? 'text-amber-800 bg-amber-100/90 rounded-lg px-1 underline decoration-amber-400 decoration-2 underline-offset-4'
+                                  : 'text-[#14171A]'
+                              }`}
                             >
                               {word}
                             </span>
@@ -765,17 +998,56 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
         {/* MODE TASMI' AI PANEL OR 3-COLUMN IVORY WORD TILES */}
         {tasmiMode && canUseTasmi ? (
           <TasmiVoicePanel
-            ayahKey={`${currentItem.surahNumber}:${currentItem.ayah.numberInSurah}:${currentIndex}`}
+            sessionKey={`${currentItem.surahNumber}:${firstAyahNum ?? 1}-${lastAyahNum ?? 1}:${runNonce}`}
             surahName={currentItem.surahNameLatin}
-            ayahNumber={currentItem.ayah.numberInSurah}
-            targetAyahArabic={currentItem.ayah.arabic}
-            expectedWords={expectedTokens}
-            placedCount={placedCount}
-            ayahCompleted={ayahCompleted}
+            rangeLabel={rangeSummary}
+            currentAyahNumber={currentItem.ayah.numberInSurah}
+            currentAyahIndex={currentIndex}
+            totalAyahs={items.length}
+            rangeArabicCombined={rangeArabicCombined}
+            allRangeWords={allRangeWords}
+            globalPlacedCount={globalPlacedCount}
+            currentAyahArabic={currentItem.ayah.arabic}
+            currentAyahWords={expectedTokens}
+            currentAyahPlacedCount={placedCount}
+            rangeCompleted={sessionFinished}
             disabled={hearts <= 0}
             profile={profile}
             lastResult={tasmiResult}
-            onResult={handleTasmiResult}
+            completionSummary={
+              sessionFinished
+                ? {
+                    accuracy: finalAccuracy,
+                    starsEarned: finalStarsEarned,
+                    xpEarned: finalXpEarned,
+                    unlockedHint: nextChunkLabel
+                      ? `${nextChunkLabel} kini terbuka!`
+                      : canAdvanceLevel
+                      ? `Siap coba Level ${nextLevel}?`
+                      : undefined,
+                    nextActionLabel:
+                      nextChunkLabel && onContinueNextChunk
+                        ? `Lanjut ${nextChunkLabel}`
+                        : canAdvanceLevel
+                        ? `Coba Level ${nextLevel}`
+                        : undefined,
+                    onNextAction:
+                      nextChunkLabel && onContinueNextChunk
+                        ? onContinueNextChunk
+                        : canAdvanceLevel && onChangeDifficulty
+                        ? () => {
+                            onChangeDifficulty(nextLevel);
+                            resetSessionState();
+                          }
+                        : undefined,
+                    onRepeat: resetSessionState,
+                    onExit,
+                    flaggedWords: flaggedWordsList,
+                  }
+                : undefined
+            }
+            onLiveRangeProgress={handleTasmiRangeLiveProgress}
+            onSingleAyahAiResult={handleTasmiResult}
           />
         ) : (
           <div className="space-y-2.5">
@@ -865,15 +1137,47 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             variant="dock"
           />
 
-          {/* Right: Glossy Green Continue/Finish CTA when completed OR Tasmi' AI Toggle */}
-          {ayahCompleted ? (
+          {/* Right: Functional Next/Continue CTA when finished, Ayat Berikutnya mid-session, or Tasmi' AI Toggle */}
+          {sessionFinished ? (
+            nextChunkLabel && onContinueNextChunk ? (
+              <button
+                type="button"
+                onClick={onContinueNextChunk}
+                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
+              >
+                <span>Lanjut {nextChunkLabel}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            ) : canAdvanceLevel && onChangeDifficulty ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeDifficulty(nextLevel);
+                  resetSessionState();
+                }}
+                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
+              >
+                <span>Coba Level {nextLevel}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onExit}
+                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
+              >
+                <span>Selesai</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )
+          ) : ayahCompleted ? (
             <button
               type="button"
               onClick={handleNextAyah}
               className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
             >
               <span>
-                {currentIndex + 1 < items.length ? 'Ayat Berikutnya' : 'Lihat Ringkasan'}
+                {currentIndex + 1 < items.length ? 'Ayat Berikutnya' : 'Selesai'}
               </span>
               <ArrowRight className="w-4 h-4 shrink-0" />
               <kbd className="hidden md:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-white/20 text-white leading-none">
@@ -901,7 +1205,11 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
                   }
                   return;
                 }
-                setTasmiMode((v) => !v);
+                const nextTasmi = !tasmiMode;
+                if (nextTasmi && difficulty === 3 && onChangeDifficulty) {
+                  onChangeDifficulty(2);
+                }
+                setTasmiMode(nextTasmi);
               }}
               aria-pressed={tasmiMode}
               className={`min-h-[44px] px-4 py-2 text-xs font-black rounded-2xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:translate-y-0.5 ${
@@ -944,7 +1252,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
         onSaveAndExit={!isMurajaahDrill ? handleSaveAndExit : undefined}
       />
 
-      {sessionFinished && (
+      {sessionFinished && !tasmiMode && (
         <SessionCelebration
           profile={profile}
           title={title}

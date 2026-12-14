@@ -105,48 +105,43 @@ async function evaluateTasmiWithRetry(
 
   const toneInstruction =
     params.ageMode === 'anak'
-      ? 'Gunakan bahasa Indonesia yang sangat ramah, hangat, dan menyemangati untuk anak usia 6–12 tahun.'
+      ? 'Nada ramah & menyemangati untuk anak.'
       : params.ageMode === 'remaja'
-      ? 'Gunakan bahasa Indonesia yang santun, modern, ringkas, dan memotivasi untuk remaja.'
-      : 'Gunakan bahasa Indonesia yang tenang, santun, dan berwibawa layaknya pembimbing tahsin untuk dewasa.';
+      ? 'Nada santun, ringkas, dan memotivasi untuk remaja.'
+      : 'Nada tenang dan santun untuk dewasa.';
 
   const continuationRule =
     alreadyPlaced > 0 && alreadyPlaced < totalWords
-      ? `2b. PENYAMBUNGAN BACAAN: Pengguna sudah memasang ${alreadyPlaced} kata pertama (kata 1 sampai ${alreadyPlaced}). Pengguna BOLEH membaca ulang dari kata ke-1 ATAU langsung menyambung dari kata ke-${alreadyPlaced + 1} (${params.expectedWords[alreadyPlaced]}). Jika pengguna langsung menyambung dari kata ke-${alreadyPlaced + 1} dengan benar sejumlah K kata, kembalikan matched_words_count = ${alreadyPlaced} + K.`
-      : '2b. Nilai kecocokan kata berurutan dari kata ke-1 hingga kata terakhir yang terbaca benar.';
+      ? `Kata 1..${alreadyPlaced} sudah terpasang; pengguna boleh membaca dari kata 1 atau menyambung dari kata ${alreadyPlaced + 1} (${params.expectedWords[alreadyPlaced]}). Jika menyambung K kata benar, kembalikan ${alreadyPlaced} + K.`
+      : 'Hitung jumlah kata berurutan yang terbaca benar mulai dari kata ke-1.';
 
   const systemInstruction = [
-    'Anda adalah Guru Tahfidz dan Tahsin Al-Qur\'an profesional untuk aplikasi HafidzQu.',
-    'Tugas Anda: dengarkan audio rekaman bacaan Al-Qur\'an pengguna secara teliti, lalu bandingkan bacaan Arab tersebut dengan ayat target Utsmani yang diberikan.',
-    'ATURAN PENILAIAN KETAT:',
-    `1. Target ayat memiliki tepat ${totalWords} kata berurutan (1 sampai ${totalWords}).`,
-    '2. Hitung "matched_words_count" sebagai total posisi kata kumulatif dari awal ayat (0 hingga jumlah total kata) yang berhasil dibaca benar dan sesuai urutan.',
-    continuationRule,
-    '3. Jika audio hening, terlalu pelan/tidak terdengar bacaan Arab, hanya suara bising, atau bukan bacaan ayat target, WAJIB kembalikan matched_words_count = 0. Jangan pernah menebak atau memberi nilai jika kata tidak benar-benar terucapkan.',
-    '4. Jika pengguna berhenti di tengah ayat (misal hanya membaca 3 kata pertama dengan benar), kembalikan matched_words_count sesuai jumlah kata kumulatif yang benar tersebut (misal 3).',
-    '5. Toleransi ringan untuk perbedaan kualitas mikrofon atau logat non-Arab, namun tetap jujur jika ada kata yang terlewat, tertukar harakat utama, atau salah makhraj yang mengubah makna.',
-    `6. "feedback_id": berikan umpan balik tahsin & hafalan yang santun dan menyemangati dalam bahasa Indonesia (1–2 kalimat singkat). ${toneInstruction}`,
-    '7. "mispronounced_hint": berikan petunjuk perbaikan tahsin/makhraj/mad/harakat atau kata yang terlewat secara spesifik dan lembut dalam bahasa Indonesia. Jika seluruh ayat sudah terbaca benar dan jelas, kembalikan string kosong "".',
-    '8. Keluarkan HANYA objek JSON valid sesuai skema: { "matched_words_count": number, "feedback_id": string, "mispronounced_hint": string }.',
+    'Anda Guru Tahfidz & Tahsin Al-Qur\'an HafidzQu. Dengarkan audio bacaan dengan teliti dan bandingkan dengan target ayat Utsmani.',
+    `Target memiliki ${totalWords} kata berurutan. ${continuationRule}`,
+    'Jika audio hening/bising/bukan bacaan target, kembalikan matched_words_count = 0.',
+    'KETAT PADA HARAKAT & MAKHRAJ: periksa fathah/kasrah/dhammah/sukun/tasydid serta huruf mirip (ق/ك, س/ث/ص, ذ/ز/ظ, ت/ط, د/ض, ح/ه, ع/ا). Jika ada salah harakat atau salah makhraj pada suatu kata, HENTIKAN hitungan matched_words_count tepat sebelum kata yang salah tersebut dan sebutkan letak kesalahan harakat/hurufnya di mispronounced_hint.',
+    `feedback_id: 1 kalimat singkat bahasa Indonesia. ${toneInstruction}`,
+    'mispronounced_hint: petunjuk perbaikan harakat/makhraj/mad/ghunnah spesifik dalam bahasa Indonesia, atau "" jika bacaan sudah benar semua.',
   ].join('\n');
 
   const userPrompt = [
-    `Surah: ${params.surahName}, Ayat ke-${params.ayahNumber}`,
-    `Target Ayat Lengkap (Utsmani): ${params.targetAyahArabic}`,
-    alreadyPlaced > 0
-      ? `Status Mushaf: ${alreadyPlaced} dari ${totalWords} kata pertama sudah terpasang (pengguna boleh membaca penuh dari awal atau melanjutkan mulai kata ke-${alreadyPlaced + 1}).`
-      : `Status Mushaf: 0 dari ${totalWords} kata terpasang.`,
-    `Daftar ${totalWords} Kata Target Berurutan:`,
+    `QS. ${params.surahName}:${params.ayahNumber}`,
+    `Ayat: ${params.targetAyahArabic}`,
+    `Kata (${totalWords}):`,
     indexedWordList,
-    '',
-    'Silakan dengarkan audio terlampir dan nilai bacaan pengguna terhadap target ayat di atas dalam format JSON.',
   ].join('\n');
 
+  const modelAttempts: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  ];
+
   let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < modelAttempts.length; attempt++) {
+    const { model, thinkingLevel } = modelAttempts[attempt];
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: {
           parts: [
             {
@@ -161,7 +156,7 @@ async function evaluateTasmiWithRetry(
         config: {
           systemInstruction,
           thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
+            thinkingLevel,
           },
           responseMimeType: 'application/json',
           responseSchema: {
@@ -169,17 +164,15 @@ async function evaluateTasmiWithRetry(
             properties: {
               matched_words_count: {
                 type: Type.INTEGER,
-                description: `Jumlah kata Arab berurutan dari awal ayat yang terbaca benar (0 sampai ${totalWords}).`,
+                description: `Jumlah kata Arab berurutan yang cocok (0 sampai ${totalWords}).`,
               },
               feedback_id: {
                 type: Type.STRING,
-                description:
-                  'Umpan balik tahsin dan hafalan yang santun dan menyemangati dalam Bahasa Indonesia.',
+                description: 'Umpan balik singkat 1 kalimat dalam Bahasa Indonesia.',
               },
               mispronounced_hint: {
                 type: Type.STRING,
-                description:
-                  'Petunjuk lembut untuk kata yang kurang tepat pelafalannya atau terlewat (kosong jika sudah benar semua).',
+                description: 'Catatan tahsin singkat jika ada kekeliruan, kosong jika sudah benar.',
               },
             },
             required: ['matched_words_count', 'feedback_id', 'mispronounced_hint'],
@@ -214,13 +207,12 @@ async function evaluateTasmiWithRetry(
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient =
-        msg.includes('503') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('DEADLINE_EXCEEDED') ||
-        msg.includes('fetch failed');
-      if (attempt === 0 && isTransient) {
-        await new Promise((r) => setTimeout(r, 600));
+      const isAuthOrQuota =
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('RESOURCE_EXHAUSTED') ||
+        msg.includes('429');
+      if (attempt === 0 && !isAuthOrQuota) {
         continue;
       }
       throw err;
@@ -332,7 +324,7 @@ async function startServer() {
         typeof targetAyahArabic !== 'string' ||
         !Array.isArray(expectedWords) ||
         expectedWords.length === 0 ||
-        expectedWords.length > 120
+        expectedWords.length > 400
       ) {
         res.status(400).json({
           error: 'Data target ayat tidak valid.',
