@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   Loader2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../../types';
 import { getThemeClasses } from '../../utils/themeTokens';
+import { GLOSSY_GREEN_CTA } from './GameplayChrome';
 import {
   evaluateTasmiAudio,
   TasmiEvaluationResponse,
@@ -1214,6 +1216,17 @@ export const TasmiVoicePanel: React.FC<TasmiVoicePanelProps> = ({
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span>{errorMsg}</span>
             </div>
+          )}
+
+          {completionSummary.nextActionLabel && completionSummary.onNextAction && (
+            <button
+              type="button"
+              onClick={completionSummary.onNextAction}
+              className={`w-full min-h-[46px] px-5 py-2.5 text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
+            >
+              <span>{completionSummary.nextActionLabel}</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
           )}
 
           <div className="grid grid-cols-2 gap-2">

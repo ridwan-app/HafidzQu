@@ -426,6 +426,69 @@ async function startServer() {
     res.sendFile(filePath);
   });
 
+  app.get('/api/download-thumbnail', (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'HafidzQu_Thumbnail_YouTube.png'),
+      path.resolve(__dirname, 'dist', 'HafidzQu_Thumbnail_YouTube.png'),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'File cover YouTube belum tersedia.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="HafidzQu_Thumbnail_YouTube.png"'
+    );
+    res.sendFile(filePath);
+  });
+
+  app.get('/api/download-screenshots', (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'promo', 'HafidzQu_4_Screenshot_Promosi.zip'),
+      path.resolve(__dirname, 'dist', 'promo', 'HafidzQu_4_Screenshot_Promosi.zip'),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'Paket screenshot promosi belum tersedia.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="HafidzQu_4_Screenshot_Promosi.zip"'
+    );
+    res.sendFile(filePath);
+  });
+
+  const PROMO_SCREENSHOT_MAP: Record<string, string> = {
+    '1': '01_Beranda_30_Juz.png',
+    '2': '02_Susun_Ayat_Interaktif.png',
+    '3': '03_Tasmi_Suara_AI.png',
+    '4': '04_Murajaah_Mutasyabihat_Mabar.png',
+  };
+
+  app.get('/api/download-screenshot/:num', (req, res) => {
+    const fileName = PROMO_SCREENSHOT_MAP[req.params.num];
+    if (!fileName) {
+      res.status(404).json({ error: 'Nomor screenshot tidak valid (gunakan 1 sampai 4).' });
+      return;
+    }
+    const candidates = [
+      path.resolve(__dirname, 'public', 'promo', fileName),
+      path.resolve(__dirname, 'dist', 'promo', fileName),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'File screenshot promosi belum tersedia.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.sendFile(filePath);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

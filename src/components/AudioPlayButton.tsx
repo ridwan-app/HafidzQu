@@ -13,7 +13,7 @@ interface AudioPlayButtonProps {
   toggleSignal?: number;
   shortcutHint?: string;
   compact?: boolean;
-  variant?: 'default' | 'dock';
+  variant?: 'default' | 'dock' | 'hud';
 }
 
 export const AudioPlayButton: React.FC<AudioPlayButtonProps> = ({
@@ -89,6 +89,41 @@ export const AudioPlayButton: React.FC<AudioPlayButtonProps> = ({
       setStatus('error');
     }
   };
+
+  if (variant === 'hud') {
+    return (
+      <button
+        type="button"
+        onClick={() => handleTogglePlay(false)}
+        aria-label={status === 'playing' ? 'Hentikan murottal' : `Putar murottal ${qariLabel}`}
+        title={
+          status === 'playing'
+            ? 'Hentikan murottal'
+            : `Dengar Murottal (${qariLabel})${shortcutHint ? ` · ${shortcutHint}` : ''}`
+        }
+        className={`min-w-[50px] px-2.5 py-1.5 rounded-2xl backdrop-blur-md border shadow-[0_4px_14px_rgba(24,84,132,0.1)] flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 transition-all ${
+          status === 'playing'
+            ? 'bg-[#E6F7EE]/95 border-[#59CA90] text-[#146D40]'
+            : 'bg-white/92 border-white/95 hover:bg-[#EAF6FD] text-[#1D5C85]'
+        }`}
+      >
+        {status === 'loading' ? (
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+        ) : status === 'playing' ? (
+          <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+        ) : (
+          <Volume2 className="w-4 h-4 shrink-0" />
+        )}
+        <span className="text-[10px] font-black leading-none whitespace-nowrap">
+          {status === 'playing'
+            ? 'Stop'
+            : status === 'error'
+            ? 'Ulang'
+            : label || 'Dengar'}
+        </span>
+      </button>
+    );
+  }
 
   if (variant === 'dock') {
     return (

@@ -7,6 +7,8 @@ import {
   Cloud,
   Download,
   Film,
+  Image as ImageIcon,
+  Images,
   Loader2,
   Lock,
   LogIn,
@@ -304,6 +306,8 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
 
   const [downloadingBrief, setDownloadingBrief] = useState(false);
   const [downloadingVideo, setDownloadingVideo] = useState(false);
+  const [downloadingThumb, setDownloadingThumb] = useState(false);
+  const [downloadingScreenshots, setDownloadingScreenshots] = useState(false);
 
   const handleDownloadPromoBrief = async () => {
     if (downloadingBrief) return;
@@ -360,6 +364,64 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
       });
     } finally {
       setDownloadingVideo(false);
+    }
+  };
+
+  const handleDownloadPromoThumb = async () => {
+    if (downloadingThumb) return;
+    setDownloadingThumb(true);
+    try {
+      const response = await fetch('/api/download-thumbnail', {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error('Gagal mengunduh cover YouTube.');
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = 'HafidzQu_Thumbnail_YouTube.png';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+    } catch {
+      setAdminFeedback({
+        ok: false,
+        message: 'Gagal mengunduh cover YouTube. Coba segarkan halaman lalu ulangi.',
+      });
+    } finally {
+      setDownloadingThumb(false);
+    }
+  };
+
+  const handleDownloadScreenshots = async () => {
+    if (downloadingScreenshots) return;
+    setDownloadingScreenshots(true);
+    try {
+      const response = await fetch('/api/download-screenshots', {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error('Gagal mengunduh paket screenshot.');
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = 'HafidzQu_4_Screenshot_Promosi.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch {
+      setAdminFeedback({
+        ok: false,
+        message: 'Gagal mengunduh 4 screenshot promosi. Coba segarkan halaman lalu ulangi.',
+      });
+    } finally {
+      setDownloadingScreenshots(false);
     }
   };
 
@@ -426,6 +488,32 @@ export const StatistikView: React.FC<StatistikViewProps> = ({
               <span>Panel Persetujuan Admin</span>
             </h2>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleDownloadScreenshots()}
+                disabled={downloadingScreenshots}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-xs font-extrabold text-violet-800 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {downloadingScreenshots ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Images className="w-3.5 h-3.5" />
+                )}
+                <span>Unduh 4 Screenshot (.zip)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadPromoThumb()}
+                disabled={downloadingThumb}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-extrabold text-amber-800 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {downloadingThumb ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ImageIcon className="w-3.5 h-3.5" />
+                )}
+                <span>Unduh Cover YT (.png)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDownloadPromoVideo()}

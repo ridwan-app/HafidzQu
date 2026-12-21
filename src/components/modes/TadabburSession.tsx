@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
   Star,
 } from 'lucide-react';
@@ -19,7 +18,6 @@ import {
   AyahRosette,
   GAMEPLAY_CANVAS_BG,
   GameplayProgressTrack,
-  GLOSSY_GREEN_CTA,
   GREEN_TILE_CLASS,
   HUD_GLASS_CARD,
   IVORY_TILE_CLASS,
@@ -250,17 +248,21 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
     });
   };
 
-  // Auto-open celebration immediately when finishing the last ayah or all mufradat pairs
+  // Auto-advance immediately whenever an ayah is solved in Susun Arti, or when all Mufradat pairs match
   useEffect(() => {
     if (finished) return;
-    const susunArtiDone = tab === 'susun_arti' && ayahSolved && ayahIdx + 1 >= ayahs.length;
-    const mufradatDone =
-      tab === 'mufradat' && mufradatList.length > 0 && matchedArabics.size === mufradatList.length;
-    if (!susunArtiDone && !mufradatDone) return;
-    const timer = window.setTimeout(() => {
-      finishSession();
-    }, 520);
-    return () => window.clearTimeout(timer);
+    if (tab === 'susun_arti' && ayahSolved) {
+      const timer = window.setTimeout(() => {
+        handleNextAyah();
+      }, 600);
+      return () => window.clearTimeout(timer);
+    }
+    if (tab === 'mufradat' && mufradatList.length > 0 && matchedArabics.size === mufradatList.length) {
+      const timer = window.setTimeout(() => {
+        finishSession();
+      }, 550);
+      return () => window.clearTimeout(timer);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished, tab, ayahSolved, ayahIdx, ayahs.length, matchedArabics.size, mufradatList.length]);
 
@@ -299,7 +301,6 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
   const firstAyahNum = ayahs[0]?.numberInSurah;
   const lastAyahNum = ayahs[ayahs.length - 1]?.numberInSurah;
 
-  const allMufradatMatched = matchedArabics.size === mufradatList.length;
   const progressPercent =
     tab === 'susun_arti'
       ? Math.round(((ayahIdx + (ayahSolved ? 1 : 0)) / Math.max(1, ayahs.length)) * 100)
@@ -307,9 +308,9 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
 
   return (
     <div className={GAMEPLAY_CANVAS_BG}>
-      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 pb-6 space-y-3.5 sm:space-y-4">
-        {/* ROW 1: Floating Frosted Top HUD */}
-        <div className="flex items-stretch gap-2">
+      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-4 pb-6 space-y-3 sm:space-y-3.5">
+        {/* ROW 1: Floating Frosted Top HUD (Back + Title + Dengar Ayat + XP) */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2">
           <div className={`flex-1 min-w-0 p-1.5 flex items-center gap-1.5 ${HUD_GLASS_CARD}`}>
             <button
               type="button"
@@ -330,43 +331,56 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
             </div>
           </div>
 
-          <div className={`px-3 py-1.5 flex items-center gap-1 shrink-0 ${HUD_GLASS_CARD}`}>
-            <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-            <span className="text-xs font-black tabular-nums text-amber-600">
+          {currentAyah && (
+            <AudioPlayButton
+              audioUrl={currentAyah.audioUrl}
+              qari={profile.qari}
+              ageMode={profile.ageMode}
+              colorScheme={profile.colorScheme}
+              label="Dengar"
+              toggleSignal={audioToggleSignal}
+              shortcutHint="Spasi"
+              variant="hud"
+            />
+          )}
+
+          <div className={`px-2.5 sm:px-3 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}>
+            <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+            <span className="text-[10.5px] font-black tabular-nums text-amber-600 leading-none">
               +{wordsMastered * 4}
             </span>
           </div>
         </div>
 
-        {/* ROW 2: Progress Track with Player Avatar */}
-        <div className={`px-3 py-2 flex items-center gap-3 ${HUD_GLASS_CARD}`}>
-          <GameplayProgressTrack
-            profile={profile}
-            progressPercent={progressPercent}
-            label={
-              tab === 'susun_arti'
-                ? `Ayat ${ayahIdx + 1} dari ${ayahs.length}`
-                : `Kosakata ${matchedArabics.size} dari ${mufradatList.length}`
-            }
-          />
-        </div>
+        {/* ROW 2: Progress Track + Sub-Mode Toggle (Aligned Sejajar!) */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2">
+          <div className={`flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 ${HUD_GLASS_CARD}`}>
+            <GameplayProgressTrack
+              profile={profile}
+              progressPercent={progressPercent}
+              label={
+                tab === 'susun_arti'
+                  ? `Ayat ${ayahIdx + 1}/${ayahs.length}`
+                  : `Kosakata ${matchedArabics.size}/${mufradatList.length}`
+              }
+            />
+          </div>
 
-        {/* ROW 3: Crisp Instruction & Sub-Mode Toggle */}
-        <div className="flex items-center justify-between gap-2 bg-white/92 backdrop-blur-sm border border-white rounded-2xl px-3 py-1.5 shadow-[0_2px_8px_rgba(24,84,132,0.08)]">
-          <p className="text-[11px] font-extrabold text-slate-700 leading-snug">
-            {tab === 'susun_arti'
-              ? 'Susun penggalan arti sesuai urutan!'
-              : 'Pilih kata Arab, lalu ketuk artinya!'}
-          </p>
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#E7F3FA] shrink-0">
+          <div
+            className={`px-1.5 py-1.5 flex items-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
+            role="group"
+            aria-label="Pilih mode Tadabbur"
+          >
             <button
               type="button"
               onClick={() => {
                 setTab('susun_arti');
                 setFeedback(null);
               }}
-              className={`min-h-[26px] px-2 text-[10.5px] font-black rounded-lg transition-colors whitespace-nowrap ${
-                tab === 'susun_arti' ? 'bg-[#22A96B] text-white shadow-xs' : 'text-slate-600'
+              className={`min-h-[34px] px-2 sm:px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
+                tab === 'susun_arti'
+                  ? 'bg-[#22A96B] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-[#EAF5FB]'
               }`}
             >
               Susun Arti
@@ -377,8 +391,10 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
                 setTab('mufradat');
                 setFeedback(null);
               }}
-              className={`min-h-[26px] px-2 text-[10.5px] font-black rounded-lg transition-colors whitespace-nowrap ${
-                tab === 'mufradat' ? 'bg-[#22A96B] text-white shadow-xs' : 'text-slate-600'
+              className={`min-h-[34px] px-2 sm:px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
+                tab === 'mufradat'
+                  ? 'bg-[#22A96B] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-[#EAF5FB]'
               }`}
             >
               Mufradat
@@ -389,7 +405,7 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
         {tab === 'susun_arti' && currentAyah ? (
           <>
             {/* HERO MUSHAF PARCHMENT: Arabic Ayah + Built Indonesian Sentence */}
-            <MushafFrame innerClassName="space-y-4">
+            <MushafFrame innerClassName="space-y-4 min-h-[215px] sm:min-h-[248px] flex flex-col justify-center">
               <div
                 dir="rtl"
                 className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-2 pb-3 border-b border-[#EFE3C8]"
@@ -457,7 +473,7 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
                 <div
                   className={`flex flex-wrap items-center justify-center gap-2.5 ${
                     chunkTiles.length > 10
-                      ? 'max-h-[34dvh] overflow-y-auto p-2 rounded-2xl bg-white/45 border border-white/80'
+                      ? 'max-h-[44dvh] overflow-y-auto p-2 rounded-2xl bg-white/45 border border-white/80'
                       : ''
                   }`}
                 >
@@ -578,58 +594,6 @@ export const TadabburSession: React.FC<TadabburSessionProps> = ({
         )}
       </div>
 
-      {/* STICKY BOTTOM ACTION DOCK */}
-      <div className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#C8E2F2] px-3 sm:px-6 py-2.5 pb-safe shadow-[0_-4px_16px_rgba(24,84,132,0.08)]">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2.5 sm:gap-4">
-          {currentAyah ? (
-            <AudioPlayButton
-              audioUrl={currentAyah.audioUrl}
-              qari={profile.qari}
-              ageMode={profile.ageMode}
-              colorScheme={profile.colorScheme}
-              toggleSignal={audioToggleSignal}
-              shortcutHint="Spasi"
-              variant="dock"
-            />
-          ) : (
-            <div />
-          )}
-
-          {tab === 'susun_arti' && ayahSolved ? (
-            <button
-              type="button"
-              onClick={handleNextAyah}
-              className={`flex-1 max-w-[225px] min-h-[46px] px-4 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>
-                {ayahIdx + 1 < ayahs.length ? 'Benar! Lanjutkan...' : 'Selesai'}
-              </span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-              <kbd className="hidden md:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-white/20 text-white leading-none">
-                ↵
-              </kbd>
-            </button>
-          ) : tab === 'mufradat' && allMufradatMatched ? (
-            <button
-              type="button"
-              onClick={finishSession}
-              className={`flex-1 max-w-[225px] min-h-[46px] px-4 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>Simpan Progres</span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-              <kbd className="hidden md:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-white/20 text-white leading-none">
-                ↵
-              </kbd>
-            </button>
-          ) : (
-            <span className="text-[11px] font-extrabold text-slate-500 text-right">
-              {tab === 'susun_arti'
-                ? `${placedIdx}/${expectedChunks.length} bagian`
-                : `${matchedArabics.size}/${mufradatList.length} cocok`}
-            </span>
-          )}
-        </div>
-      </div>
       <SessionExitModal
         open={exitConfirmOpen}
         completedCount={completedAyahNums.length}

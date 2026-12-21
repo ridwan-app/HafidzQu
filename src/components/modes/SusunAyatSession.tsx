@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   BookOpen,
   Flame,
   Heart,
@@ -762,11 +761,19 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
   };
 
   return (
-    <div className={GAMEPLAY_CANVAS_BG}>
-      {/* Main Scrollable Playfield (responsive mobile -> tablet -> desktop) */}
-      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-4 pb-5 space-y-3">
-        {/* ROW 1: Floating Frosted Top HUD */}
-        <div className="flex items-stretch gap-2">
+    <div
+      className={`${GAMEPLAY_CANVAS_BG} ${
+        sessionFinished ? 'min-h-dvh' : 'h-dvh overflow-hidden'
+      }`}
+    >
+      {/* Full-Height Playfield: Expanding Mushaf Box + Bottom-Anchored Tiles / Tasmi' Panel */}
+      <div
+        className={`flex-1 min-h-0 w-full max-w-4xl mx-auto px-2.5 sm:px-5 pt-2.5 sm:pt-3.5 pb-3 pb-safe flex flex-col gap-2.5 sm:gap-3 ${
+          sessionFinished ? '' : 'overflow-hidden'
+        }`}
+      >
+        {/* ROW 1: Floating Frosted Top HUD (Back + Title + Dengar Ayat + Hearts/XP) */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2 shrink-0">
           {/* Left: Back + Surah & Ayah Info */}
           <div className={`flex-1 min-w-0 p-1.5 flex items-center gap-1.5 ${HUD_GLASS_CARD}`}>
             <button
@@ -790,9 +797,21 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             </div>
           </div>
 
+          {/* Center-Right: Dengar Ayat Murottal Button */}
+          <AudioPlayButton
+            audioUrl={currentItem.ayah.audioUrl}
+            qari={profile.qari}
+            ageMode={profile.ageMode}
+            colorScheme={profile.colorScheme}
+            label="Dengar"
+            toggleSignal={audioToggleSignal}
+            shortcutHint="Spasi"
+            variant="hud"
+          />
+
           {/* Right: 5 Hearts + Live Earned Stars */}
           <div
-            className={`px-2.5 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
+            className={`px-2 sm:px-2.5 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
             aria-label={`Sisa ${hearts} dari 5 hati`}
           >
             <div className="flex items-center gap-0.5">
@@ -814,9 +833,9 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
           </div>
         </div>
 
-        {/* ROW 2: Progress Track + Level Switcher (Aligned Sejajar!) + Hint Button */}
-        <div className="flex items-stretch gap-2">
-          <div className={`flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 ${HUD_GLASS_CARD}`}>
+        {/* ROW 2: Progress Track + Level Switcher + Tasmi'/Ketuk + Hint */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2 shrink-0">
+          <div className={`flex-1 min-w-0 px-2.5 sm:px-3 py-2 flex items-center gap-2 ${HUD_GLASS_CARD}`}>
             <GameplayProgressTrack
               profile={profile}
               progressPercent={progressPercent}
@@ -826,7 +845,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
 
           {onChangeDifficulty && !isMurajaahDrill && (
             <div
-              className={`px-1.5 py-1.5 flex items-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
+              className={`px-1 sm:px-1.5 py-1.5 flex items-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
               role="group"
               aria-label="Pilih tingkat kesulitan"
             >
@@ -847,7 +866,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
                         ? 'Level 2: Hafalan murni'
                         : 'Level 3: Mutqin +2 pengecoh'
                     }
-                    className={`min-h-[34px] px-2 sm:px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
+                    className={`min-h-[34px] px-1.5 sm:px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-[#22A96B] text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-[#EAF5FB]'
@@ -860,29 +879,89 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             </div>
           )}
 
+          {/* Tasmi' AI / Mode Ketuk Switch */}
           <button
             type="button"
-            onClick={handleUseHint}
-            disabled={hintsLeft <= 0 || ayahCompleted || hearts <= 0}
-            aria-label={`Gunakan petunjuk, tersisa ${hintsLeft}`}
-            className={`min-h-[48px] px-2.5 sm:px-3 flex items-center gap-1 shrink-0 disabled:opacity-45 active:scale-95 transition-transform ${HUD_GLASS_CARD}`}
+            onClick={() => {
+              if (!canUseTasmi) {
+                setFeedbackMessage(
+                  'Mode Tasmi\' AI (Setor Suara) tersedia setelah akun Anda terdaftar dan disetujui Admin di menu Profil.'
+                );
+                if (onRequireApproval && tasmiMode) {
+                  onRequireApproval();
+                }
+                return;
+              }
+              const nextTasmi = !tasmiMode;
+              if (nextTasmi && difficulty === 3 && onChangeDifficulty) {
+                onChangeDifficulty(2);
+              }
+              setTasmiMode(nextTasmi);
+            }}
+            aria-pressed={tasmiMode}
+            title={
+              !canUseTasmi
+                ? "Mode Tasmi' AI memerlukan persetujuan Admin"
+                : tasmiMode
+                ? 'Kembali ke Mode Ketuk'
+                : "Beralih ke Mode Tasmi' Suara AI"
+            }
+            className={`min-h-[46px] px-2 sm:px-2.5 rounded-2xl backdrop-blur-md border shadow-[0_4px_14px_rgba(24,84,132,0.1)] inline-flex items-center justify-center gap-1 text-[11px] font-black shrink-0 whitespace-nowrap active:scale-95 transition-all ${
+              !canUseTasmi
+                ? 'bg-slate-100/90 border-slate-200 text-slate-500'
+                : tasmiMode
+                ? 'bg-[#EAF6FD]/95 border-[#9ECBE7] text-[#1D5C85]'
+                : 'bg-[#E6F7EE]/95 border-[#6DD09D] text-[#146D40]'
+            }`}
           >
-            <Lightbulb className="w-4 h-4 text-amber-500 fill-amber-300" />
-            <span className="text-sm font-black tabular-nums text-slate-800">
-              {hintsLeft}
-            </span>
+            {!canUseTasmi ? (
+              <>
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Tasmi&apos;</span>
+              </>
+            ) : tasmiMode ? (
+              <>
+                <Keyboard className="w-3.5 h-3.5 shrink-0" />
+                <span>Ketuk</span>
+              </>
+            ) : (
+              <>
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                <span>Tasmi&apos;</span>
+              </>
+            )}
           </button>
+
+          {!tasmiMode && (
+            <button
+              type="button"
+              onClick={handleUseHint}
+              disabled={hintsLeft <= 0 || ayahCompleted || hearts <= 0}
+              aria-label={`Gunakan petunjuk, tersisa ${hintsLeft}`}
+              className={`min-h-[46px] px-2 sm:px-2.5 flex items-center gap-1 shrink-0 disabled:opacity-45 active:scale-95 transition-transform ${HUD_GLASS_CARD}`}
+            >
+              <Lightbulb className="w-4 h-4 text-amber-500 fill-amber-300" />
+              <span className="text-xs sm:text-sm font-black tabular-nums text-slate-800">
+                {hintsLeft}
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* HERO CONTINUOUS MULTI-LINE MUSHAF PARCHMENT FRAME (~3+ lines, shifts up smoothly as lines complete) */}
-        <MushafFrame innerClassName="px-3.5 py-4 sm:px-5 sm:py-5">
+        {/* HERO CONTINUOUS MULTI-LINE MUSHAF PARCHMENT FRAME (shrinks to fit short ayahs, expands up to max height & scrolls on long ayahs) */}
+        <MushafFrame
+          className="flex-initial min-h-0 flex flex-col"
+          innerClassName="flex-initial min-h-0 flex flex-col px-3 py-3.5 sm:px-5 sm:py-4"
+        >
           <div
             ref={mushafViewportRef}
             dir="rtl"
-            className="h-[196px] sm:h-[232px] overflow-y-auto scroll-smooth px-1 text-right select-none"
+            className={`flex-initial min-h-0 overflow-y-auto scroll-smooth px-1 text-right select-none [scrollbar-width:thin] [scrollbar-color:#D5BC8F_transparent] ${
+              sessionFinished ? 'max-h-[42dvh]' : ''
+            }`}
             style={{ lineHeight: 2.05 }}
           >
-            <div className="pb-6">
+            <div className="pb-1">
               {items.map((item, itemIdx) => {
                 const tokens = tokenizedItems[itemIdx] || [];
                 const isCompletedAyah =
@@ -1008,7 +1087,7 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
 
           {/* Respectful Feedback or Hearts Recovery (No translation clutter here) */}
           {(feedbackMessage && !ayahCompleted) || (hearts <= 0 && !ayahCompleted) ? (
-            <div className="space-y-2 mt-3 pt-2.5 border-t border-[#ECE0C4]">
+            <div className="shrink-0 space-y-2 mt-2.5 pt-2.5 border-t border-[#ECE0C4]">
               {feedbackMessage && !ayahCompleted && (
                 <div
                   role="status"
@@ -1037,62 +1116,64 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
           ) : null}
         </MushafFrame>
 
-        {/* MODE TASMI' AI PANEL OR 3-COLUMN IVORY WORD TILES */}
+        {/* MODE TASMI' AI PANEL OR 3-COLUMN IVORY WORD TILES (Anchored at Bottom) */}
         {tasmiMode && canUseTasmi ? (
-          <TasmiVoicePanel
-            sessionKey={`${currentItem.surahNumber}:${firstAyahNum ?? 1}-${lastAyahNum ?? 1}:${runNonce}`}
-            surahName={currentItem.surahNameLatin}
-            rangeLabel={rangeSummary}
-            currentAyahNumber={currentItem.ayah.numberInSurah}
-            currentAyahIndex={currentIndex}
-            totalAyahs={items.length}
-            rangeArabicCombined={rangeArabicCombined}
-            allRangeWords={allRangeWords}
-            globalPlacedCount={globalPlacedCount}
-            currentAyahArabic={currentItem.ayah.arabic}
-            currentAyahWords={expectedTokens}
-            currentAyahPlacedCount={placedCount}
-            rangeCompleted={sessionFinished}
-            disabled={hearts <= 0}
-            profile={profile}
-            lastResult={tasmiResult}
-            completionSummary={
-              sessionFinished
-                ? {
-                    accuracy: finalAccuracy,
-                    starsEarned: finalStarsEarned,
-                    xpEarned: finalXpEarned,
-                    unlockedHint: nextChunkLabel
-                      ? `${nextChunkLabel} kini terbuka!`
-                      : canAdvanceLevel
-                      ? `Siap coba Level ${nextLevel}?`
-                      : undefined,
-                    nextActionLabel:
-                      nextChunkLabel && onContinueNextChunk
-                        ? `Lanjut ${nextChunkLabel}`
+          <div className="mt-auto shrink-0">
+            <TasmiVoicePanel
+              sessionKey={`${currentItem.surahNumber}:${firstAyahNum ?? 1}-${lastAyahNum ?? 1}:${runNonce}`}
+              surahName={currentItem.surahNameLatin}
+              rangeLabel={rangeSummary}
+              currentAyahNumber={currentItem.ayah.numberInSurah}
+              currentAyahIndex={currentIndex}
+              totalAyahs={items.length}
+              rangeArabicCombined={rangeArabicCombined}
+              allRangeWords={allRangeWords}
+              globalPlacedCount={globalPlacedCount}
+              currentAyahArabic={currentItem.ayah.arabic}
+              currentAyahWords={expectedTokens}
+              currentAyahPlacedCount={placedCount}
+              rangeCompleted={sessionFinished}
+              disabled={hearts <= 0}
+              profile={profile}
+              lastResult={tasmiResult}
+              completionSummary={
+                sessionFinished
+                  ? {
+                      accuracy: finalAccuracy,
+                      starsEarned: finalStarsEarned,
+                      xpEarned: finalXpEarned,
+                      unlockedHint: nextChunkLabel
+                        ? `${nextChunkLabel} kini terbuka!`
                         : canAdvanceLevel
-                        ? `Coba Level ${nextLevel}`
+                        ? `Siap coba Level ${nextLevel}?`
                         : undefined,
-                    onNextAction:
-                      nextChunkLabel && onContinueNextChunk
-                        ? onContinueNextChunk
-                        : canAdvanceLevel && onChangeDifficulty
-                        ? () => {
-                            onChangeDifficulty(nextLevel);
-                            resetSessionState();
-                          }
-                        : undefined,
-                    onRepeat: resetSessionState,
-                    onExit,
-                    flaggedWords: flaggedWordsList,
-                  }
-                : undefined
-            }
-            onLiveRangeProgress={handleTasmiRangeLiveProgress}
-            onSingleAyahAiResult={handleTasmiResult}
-          />
+                      nextActionLabel:
+                        nextChunkLabel && onContinueNextChunk
+                          ? `Lanjut ${nextChunkLabel}`
+                          : canAdvanceLevel
+                          ? `Coba Level ${nextLevel}`
+                          : undefined,
+                      onNextAction:
+                        nextChunkLabel && onContinueNextChunk
+                          ? onContinueNextChunk
+                          : canAdvanceLevel && onChangeDifficulty
+                          ? () => {
+                              onChangeDifficulty(nextLevel);
+                              resetSessionState();
+                            }
+                          : undefined,
+                      onRepeat: resetSessionState,
+                      onExit,
+                      flaggedWords: flaggedWordsList,
+                    }
+                  : undefined
+              }
+              onLiveRangeProgress={handleTasmiRangeLiveProgress}
+              onSingleAyahAiResult={handleTasmiResult}
+            />
+          </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="mt-auto shrink-0 space-y-2">
             <div className="flex items-center gap-3 px-1">
               <div className="flex-1 h-px bg-[#B2D8EE]" />
               <span className="inline-flex items-center gap-1.5 text-xs font-black text-slate-800 whitespace-nowrap">
@@ -1115,9 +1196,9 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             {!ayahCompleted && (
               <div
                 dir="rtl"
-                className={`grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3 ${
-                  tiles.length > 12
-                    ? 'max-h-[34dvh] overflow-y-auto p-2 rounded-2xl bg-white/45 border border-white/80'
+                className={`grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5 ${
+                  tiles.length > 9
+                    ? 'max-h-[34dvh] sm:max-h-[36dvh] overflow-y-auto p-1.5 rounded-2xl bg-white/45 border border-white/80'
                     : ''
                 }`}
               >
@@ -1163,124 +1244,6 @@ export const SusunAyatSession: React.FC<SusunAyatSessionProps> = ({
             )}
           </div>
         )}
-      </div>
-
-      {/* CLEAN STICKY BOTTOM ACTION DOCK (Audio Qari + Tasmi'/Lanjutkan — No Arti Switch) */}
-      <div className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#C8E2F2] px-3 sm:px-6 py-2.5 pb-safe shadow-[0_-4px_16px_rgba(24,84,132,0.08)]">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
-          {/* Left: Audio Qari Dock Button */}
-          <AudioPlayButton
-            audioUrl={currentItem.ayah.audioUrl}
-            qari={profile.qari}
-            ageMode={profile.ageMode}
-            colorScheme={profile.colorScheme}
-            toggleSignal={audioToggleSignal}
-            shortcutHint="Spasi"
-            variant="dock"
-          />
-
-          {/* Right: Functional Next/Continue CTA when finished, Ayat Berikutnya mid-session, or Tasmi' AI Toggle */}
-          {sessionFinished ? (
-            nextChunkLabel && onContinueNextChunk ? (
-              <button
-                type="button"
-                onClick={onContinueNextChunk}
-                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-              >
-                <span>Lanjut {nextChunkLabel}</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-            ) : canAdvanceLevel && onChangeDifficulty ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeDifficulty(nextLevel);
-                  resetSessionState();
-                }}
-                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-              >
-                <span>Coba Level {nextLevel}</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onExit}
-                className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-              >
-                <span>Selesai</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-            )
-          ) : ayahCompleted ? (
-            <button
-              type="button"
-              onClick={handleNextAyah}
-              className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>
-                {currentIndex + 1 < items.length ? 'Ayat Berikutnya' : 'Selesai'}
-              </span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-              <kbd className="hidden md:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-white/20 text-white leading-none">
-                ↵
-              </kbd>
-            </button>
-          ) : hearts <= 0 ? (
-            <button
-              type="button"
-              onClick={handleRecoverHearts}
-              className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>Pulihkan Hati</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (!canUseTasmi) {
-                  setFeedbackMessage(
-                    'Mode Tasmi\' AI (Setor Suara) tersedia setelah akun Anda terdaftar dan disetujui Admin di menu Profil.'
-                  );
-                  if (onRequireApproval && tasmiMode) {
-                    onRequireApproval();
-                  }
-                  return;
-                }
-                const nextTasmi = !tasmiMode;
-                if (nextTasmi && difficulty === 3 && onChangeDifficulty) {
-                  onChangeDifficulty(2);
-                }
-                setTasmiMode(nextTasmi);
-              }}
-              aria-pressed={tasmiMode}
-              className={`min-h-[44px] px-4 py-2 text-xs font-black rounded-2xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:translate-y-0.5 ${
-                !canUseTasmi
-                  ? 'bg-slate-100 text-slate-600 border-2 border-slate-200'
-                  : tasmiMode
-                  ? 'bg-[#EEF6FB] text-[#1D5C85] border-2 border-[#BBD9EC] border-b-4 border-b-[#98C5E2]'
-                  : GLOSSY_GREEN_CTA
-              }`}
-            >
-              {!canUseTasmi ? (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>Tasmi&apos; AI</span>
-                </>
-              ) : tasmiMode ? (
-                <>
-                  <Keyboard className="w-4 h-4 shrink-0" />
-                  <span>Mode Ketuk</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="w-4 h-4 shrink-0" />
-                  <span>Tasmi&apos; AI</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
       </div>
 
       <SessionExitModal

@@ -193,12 +193,16 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
   const isSelectedModeLocked =
     !isApprovedAccount && (chosenMode !== 'susun_ayat' || launchWithTasmi);
 
+  const FULL_SURAH_CHUNK_IDX = -1;
+
   const handleOpenSurah = (surah: SurahMeta) => {
     const chunks = buildChunksForSurah(surah);
     const susunDoneSet = getSusunCompletedAyahSet(progressRecords, surah.number);
     const maxUnlockedIdx = getMaxUnlockedChunkIndex(chunks, susunDoneSet);
     let initialChunk = 0;
-    if (susunDoneSet.size > 0 && susunDoneSet.size < surah.ayahCount) {
+    if (chunks.length > 1 && susunDoneSet.size >= surah.ayahCount) {
+      initialChunk = FULL_SURAH_CHUNK_IDX;
+    } else if (susunDoneSet.size > 0 && susunDoneSet.size < surah.ayahCount) {
       const firstIncompleteIdx = chunks.findIndex((c) => !isChunkCompleted(c, susunDoneSet));
       if (firstIncompleteIdx >= 0) {
         initialChunk = Math.min(firstIncompleteIdx, maxUnlockedIdx);
@@ -218,14 +222,17 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
       onGoToProfil();
       return;
     }
+    const isFullSurah = selectedChunkIdx === FULL_SURAH_CHUNK_IDX;
     const isSequentialSusun = chosenMode === 'susun_ayat' && !launchWithTasmi;
     const safeChunkIdx = isSequentialSusun
       ? Math.min(selectedChunkIdx, maxUnlockedSusunChunkIdx)
       : selectedChunkIdx;
-    const chunk = ayahChunks[safeChunkIdx] || {
-      start: 1,
-      end: selectedSurah.ayahCount,
-    };
+    const chunk = isFullSurah
+      ? { start: 1, end: selectedSurah.ayahCount }
+      : ayahChunks[safeChunkIdx] || {
+          start: 1,
+          end: selectedSurah.ayahCount,
+        };
     const surahToRun = selectedSurah;
     setSelectedSurah(null);
     onLaunchSession({
@@ -720,7 +727,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
               )}
             </div>
 
-            {/* Range Chunk Selector (Sequential Lock on Susun Ayat) */}
+            {/* Range Chunk Selector (Full Surah + Sequential Chunks) */}
             {ayahChunks.length > 1 && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -729,11 +736,43 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                     !launchWithTasmi &&
                     maxUnlockedSusunChunkIdx < ayahChunks.length - 1 && (
                       <span className="text-[10.5px] font-bold text-slate-400">
-                        Terbuka bertahap
+                        Bertahap atau Full Surah
                       </span>
                     )}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5 max-h-[168px] overflow-y-auto pr-0.5">
+                  {(() => {
+                    const isSequentialSusun = chosenMode === 'susun_ayat' && !launchWithTasmi;
+                    const doneSet = isSequentialSusun
+                      ? selectedSusunDoneSet
+                      : surahProgressMap.get(selectedSurah.number)?.completedSet || new Set<number>();
+                    const fullSurahDone =
+                      doneSet.size >= selectedSurah.ayahCount && selectedSurah.ayahCount > 0;
+                    const isFullSelected = selectedChunkIdx === FULL_SURAH_CHUNK_IDX;
+
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChunkLockHint(null);
+                          setSelectedChunkIdx(FULL_SURAH_CHUNK_IDX);
+                        }}
+                        className={`min-h-[36px] px-3 py-1 text-xs font-extrabold rounded-xl whitespace-nowrap inline-flex items-center gap-1 transition-colors ${
+                          isFullSelected
+                            ? theme.tileSelected
+                            : 'bg-[#ECF9F2] hover:bg-[#DFF4E9] text-[#146D40] border-2 border-[#A8E2C3]'
+                        }`}
+                      >
+                        {fullSurahDone ? (
+                          <Check className="w-3.5 h-3.5 text-[#1E9E63] shrink-0" />
+                        ) : (
+                          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>Full Surah (1–{selectedSurah.ayahCount})</span>
+                      </button>
+                    );
+                  })()}
+
                   {ayahChunks.map((chunk, idx) => {
                     const isSequentialSusun = chosenMode === 'susun_ayat' && !launchWithTasmi;
                     const isLockedChunk =
@@ -752,7 +791,7 @@ export const BelajarView: React.FC<BelajarViewProps> = ({
                           if (isLockedChunk) {
                             const reqChunk = ayahChunks[maxUnlockedSusunChunkIdx];
                             setChunkLockHint(
-                              `Tuntaskan ${reqChunk?.label || 'rentang sebelumnya'} terlebih dahulu untuk membuka ${chunk.label}.`
+                              `Tuntaskan ${reqChunk?.label || 'rentang sebelumnya'} terlebih dahulu untuk membuka ${chunk.label}, atau pilih Full Surah jika sudah hafal.`
                             );
                             return;
                           }

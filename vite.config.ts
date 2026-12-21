@@ -47,7 +47,7 @@ export default defineConfig(() => {
         workbox: {
           navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**', '**/*.mp4', '**/*.docx'],
+          globIgnores: ['**/assets/aistudio/**', '**/promo/**', '**/*.mp4', '**/*.docx', '**/*.zip', '**/HafidzQu_Thumbnail_YouTube.png'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -576,9 +576,21 @@ export const MabarView: React.FC<MabarViewProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block text-[11px] font-extrabold text-slate-600">
-                      Sampai Ayat
-                    </label>
+                    <div className="flex items-center justify-between gap-1">
+                      <label className="block text-[11px] font-extrabold text-slate-600">
+                        Sampai Ayat
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewRangeStart(1);
+                          setNewRangeEnd(selectedSurahMeta.ayahCount);
+                        }}
+                        className="text-[10.5px] font-black text-[#167C49] hover:text-[#115E38] underline underline-offset-2"
+                      >
+                        Full ({selectedSurahMeta.ayahCount})
+                      </button>
+                    </div>
                     <input
                       type="number"
                       min={newRangeStart}

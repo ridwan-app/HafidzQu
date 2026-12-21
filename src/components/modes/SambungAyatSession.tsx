@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
   Eye,
@@ -283,12 +282,12 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
     }
   };
 
-  // Auto-open celebration immediately when the final pair is solved
+  // Auto-advance immediately whenever a pair is solved (smooth beat so user sees the green check)
   useEffect(() => {
-    if (!isSolved || finished || pairIndex + 1 < totalPairs) return;
+    if (!isSolved || finished) return;
     const timer = window.setTimeout(() => {
       handleContinue();
-    }, 520);
+    }, 600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSolved, finished, pairIndex, totalPairs]);
@@ -353,9 +352,9 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
 
   return (
     <div className={GAMEPLAY_CANVAS_BG}>
-      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 pb-6 space-y-3.5 sm:space-y-4">
-        {/* ROW 1: Floating Frosted Top HUD */}
-        <div className="flex items-stretch gap-2">
+      <div className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-4 pb-6 space-y-3 sm:space-y-3.5">
+        {/* ROW 1: Floating Frosted Top HUD (Back + Title + Dengar Ayat + Audio/Lihat + XP) */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2">
           <div className={`flex-1 min-w-0 p-1.5 flex items-center gap-1.5 ${HUD_GLASS_CARD}`}>
             <button
               type="button"
@@ -375,54 +374,63 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
             </div>
           </div>
 
+          <AudioPlayButton
+            audioUrl={isSolved ? nextAyah.audioUrl : promptAyah.audioUrl}
+            qari={profile.qari}
+            ageMode={profile.ageMode}
+            colorScheme={profile.colorScheme}
+            label="Dengar"
+            toggleSignal={audioToggleSignal}
+            shortcutHint="Spasi"
+            variant="hud"
+          />
+
           <button
             type="button"
             onClick={() => setAudioOnlyMode((v) => !v)}
             aria-label={audioOnlyMode ? 'Tampilkan teks ayat' : 'Aktifkan mode dengar saja'}
-            className={`px-2.5 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 transition-transform ${HUD_GLASS_CARD}`}
+            className={`min-w-[46px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 transition-transform ${HUD_GLASS_CARD}`}
           >
             {audioOnlyMode ? (
               <Eye className="w-4 h-4 text-[#1E9E63]" />
             ) : (
               <EyeOff className="w-4 h-4 text-slate-600" />
             )}
-            <span className="text-[10px] font-black text-slate-700 whitespace-nowrap">
+            <span className="text-[10px] font-black text-slate-700 leading-none whitespace-nowrap">
               {audioOnlyMode ? 'Lihat' : 'Audio'}
             </span>
           </button>
-        </div>
 
-        {/* ROW 2: Progress Track with Player Avatar + Earned XP */}
-        <div className="flex items-center gap-2">
-          <div className={`flex-1 min-w-0 px-3 py-2 flex items-center gap-3 ${HUD_GLASS_CARD}`}>
-            <GameplayProgressTrack
-              profile={profile}
-              progressPercent={progressPercent}
-              label={`Sambungan ${pairIndex + 1} dari ${totalPairs}`}
-            />
-          </div>
-
-          <div className={`min-h-[48px] px-3 flex items-center gap-1 shrink-0 ${HUD_GLASS_CARD}`}>
-            <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-            <span className="text-xs font-black tabular-nums text-amber-600">
+          <div className={`px-2 sm:px-2.5 py-1.5 flex flex-col items-center justify-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}>
+            <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+            <span className="text-[10.5px] font-black tabular-nums text-amber-600 leading-none">
               +{wordsMastered * 4}
             </span>
           </div>
         </div>
 
-        {/* ROW 3: Crisp Instruction & Mode Pill */}
-        <div className="flex items-center justify-between gap-2 bg-white/92 backdrop-blur-sm border border-white rounded-2xl px-3 py-1.5 shadow-[0_2px_8px_rgba(24,84,132,0.08)]">
-          <p className="text-[11px] font-extrabold text-slate-700 leading-snug">
-            {style === 'pick'
-              ? `Pilih pembuka Ayat ${nextAyah.numberInSurah} yang tepat!`
-              : `Susun kata pembuka Ayat ${nextAyah.numberInSurah}!`}
-          </p>
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#E7F3FA] shrink-0">
+        {/* ROW 2: Progress Track + Pilih/Susun Mode Toggle (Aligned Sejajar!) */}
+        <div className="flex items-stretch gap-1.5 sm:gap-2">
+          <div className={`flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 ${HUD_GLASS_CARD}`}>
+            <GameplayProgressTrack
+              profile={profile}
+              progressPercent={progressPercent}
+              label={`Sambungan ${pairIndex + 1}/${totalPairs}`}
+            />
+          </div>
+
+          <div
+            className={`px-1.5 py-1.5 flex items-center gap-0.5 shrink-0 ${HUD_GLASS_CARD}`}
+            role="group"
+            aria-label="Pilih gaya Sambung Ayat"
+          >
             <button
               type="button"
               onClick={() => setStyle('pick')}
-              className={`min-h-[26px] px-2 text-[10.5px] font-black rounded-lg transition-colors whitespace-nowrap ${
-                style === 'pick' ? 'bg-[#22A96B] text-white shadow-xs' : 'text-slate-600'
+              className={`min-h-[34px] px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
+                style === 'pick'
+                  ? 'bg-[#22A96B] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-[#EAF5FB]'
               }`}
             >
               Pilih
@@ -430,8 +438,10 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
             <button
               type="button"
               onClick={() => setStyle('arrange')}
-              className={`min-h-[26px] px-2 text-[10.5px] font-black rounded-lg transition-colors whitespace-nowrap ${
-                style === 'arrange' ? 'bg-[#22A96B] text-white shadow-xs' : 'text-slate-600'
+              className={`min-h-[34px] px-2.5 text-[11px] font-black rounded-xl transition-colors whitespace-nowrap ${
+                style === 'arrange'
+                  ? 'bg-[#22A96B] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-[#EAF5FB]'
               }`}
             >
               Susun
@@ -440,13 +450,13 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
         </div>
 
         {/* HERO MUSHAF PARCHMENT: Ayah N Prompt + Next Ayah Preview */}
-        <MushafFrame innerClassName="space-y-4 min-h-[195px] flex flex-col justify-center">
+        <MushafFrame innerClassName="space-y-4 min-h-[235px] sm:min-h-[268px] flex flex-col justify-center">
           {/* Prompt Ayah N */}
           {audioOnlyMode ? (
             <div className="py-5 px-4 text-center space-y-2 rounded-2xl bg-white/70 border border-[#EAE0C8]">
               <Headphones className="w-7 h-7 mx-auto text-[#1E9E63]" />
               <p className="text-xs font-bold text-slate-700">
-                Mode Dengar Aktif — Putar murottal Ayat {promptAyah.numberInSurah} di bawah, lalu sambung ke Ayat {nextAyah.numberInSurah}.
+                Mode Dengar Aktif — Putar murottal Ayat {promptAyah.numberInSurah} di atas, lalu sambung ke Ayat {nextAyah.numberInSurah}.
               </p>
             </div>
           ) : (
@@ -627,41 +637,6 @@ export const SambungAyatSession: React.FC<SambungAyatSessionProps> = ({
         )}
       </div>
 
-      {/* STICKY BOTTOM ACTION DOCK */}
-      <div className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#C8E2F2] px-3 sm:px-6 py-2.5 pb-safe shadow-[0_-4px_16px_rgba(24,84,132,0.08)]">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
-          <AudioPlayButton
-            audioUrl={isSolved ? nextAyah.audioUrl : promptAyah.audioUrl}
-            qari={profile.qari}
-            ageMode={profile.ageMode}
-            colorScheme={profile.colorScheme}
-            label={isSolved ? `Ayat ${nextAyah.numberInSurah}` : `Ayat ${promptAyah.numberInSurah}`}
-            toggleSignal={audioToggleSignal}
-            shortcutHint="Spasi"
-            variant="dock"
-          />
-
-          {isSolved ? (
-            <button
-              type="button"
-              onClick={handleContinue}
-              className={`min-h-[46px] px-5 py-2 text-[13px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${GLOSSY_GREEN_CTA}`}
-            >
-              <span>
-                {pairIndex + 1 < totalPairs ? 'Benar! Lanjutkan...' : 'Selesai'}
-              </span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-              <kbd className="hidden md:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-extrabold rounded bg-white/20 text-white leading-none">
-                ↵
-              </kbd>
-            </button>
-          ) : (
-            <span className="text-xs font-extrabold text-slate-600 text-right px-1 tabular-nums">
-              Ayat {promptAyah.numberInSurah} → {nextAyah.numberInSurah}
-            </span>
-          )}
-        </div>
-      </div>
       <SessionExitModal
         open={exitConfirmOpen}
         completedCount={completedAyahNums.length}
